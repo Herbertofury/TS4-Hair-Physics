@@ -30,6 +30,7 @@ struct Lane {
 };
 Lane lanes[4];
 SampleWindow window;
+CaptureBudget budget;
 std::atomic<u64> queued{},invalid{},issued{},collected{},stale{};
 u64 tick(){return GetTickCount64()/16+1;}
 Lane *lookup(void *context,bool claim){
@@ -79,8 +80,10 @@ bool record(void *context,const Request &r) noexcept {
     std::memcpy(proof.shader_digest,r.shader_digest,sizeof(proof.shader_digest));
     Geometry g{buffer(r.ib.address),buffer(r.vb.address),r.ib.revision,r.vb.revision,
         r.ib.offset,r.ib.bytes,r.vb.offset,r.vb.bytes,extra(r.morph),extra(r.cb1),extra(r.cb4)};
+    if(!budget.reserve())return false;
     auto result=l->queue.record(l->recorder.Get(),buffer(r.cb),proof,&g);
     if(result==Result::ok){++queued;window.sampled(time,r.ib.address,r.vb.address,r.index_count,r.shader);return true;}
+    budget.cancel();
     if(result==Result::invalid){++invalid;window.sampled(time,r.ib.address,r.vb.address,r.index_count,r.shader);}
     return false;
 }
@@ -124,8 +127,8 @@ void service(void(*log)(const char*),bool stopping) noexcept {
             if(fingerprint(r,*l.data,d)){
                 char reference[256]{};
                 std::snprintf(reference,sizeof(reference),
-                    "THP_SCOPE ordinal=%llu batch=%llu exec=%llu cb_created=%llu retained_map=%llu current=0",
-                    s.ordinal,s.batch,r.execution,s.buffer_generation,s.map_scope);
+                    "THP_SCOPE ordinal=%llu batch=%llu exec=%llu cb_created=%llu retained_map=%llu bind_after_unmap=%u current=0",
+                    s.ordinal,s.batch,r.execution,s.buffer_generation,s.map_scope,unsigned(s.bound>s.unmapped));
                 log(reference);
                 size_t length=0;
                 Digests::Digest weights{};

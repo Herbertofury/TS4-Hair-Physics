@@ -4,6 +4,18 @@
 #include <atomic>
 
 namespace ts4hp::capture {
+// Include concurrent in-flight reservations in the hard capture limit.
+// A failed recorder releases its ticket. A successful one consumes it.
+class CaptureBudget {
+    std::atomic_uint32_t remaining{256};
+public:
+    bool reserve() noexcept {
+        auto n=remaining.load(std::memory_order_relaxed);
+        // A contested reservation skips this diagnostic, never waits.
+        return n && remaining.compare_exchange_strong(n,n-1,std::memory_order_relaxed);
+    }
+    void cancel() noexcept {remaining.fetch_add(1,std::memory_order_relaxed);}
+};
 // Prevent repeated draws of a stationary outfit from exhausting diagnostics.
 // Only throttle observations, never physics, graphics or collision work.
 class SampleWindow {

@@ -76,6 +76,12 @@ int main(){
         TEST(!c.load(bytes,3040,931,3));
         TEST(!c.load(bytes,sizeof(block),931,1ull<<60));
     }
+    ts4hp::capture::CaptureBudget quota;
+    for(unsigned k=0;k<256;++k)TEST(quota.reserve());
+    TEST(!quota.reserve());
+    quota.cancel();
+    TEST(quota.reserve());
+    TEST(!quota.reserve());
     ts4hp::capture::SampleWindow sampling;
     unsigned first=0,second=0;
     for(unsigned t=1;t<12000;++t){

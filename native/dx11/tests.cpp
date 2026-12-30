@@ -24,11 +24,12 @@ int main(){
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&d,nullptr,&a)));
     CHECK(SUCCEEDED(d->CreateDeferredContext(0,&b)));
 #ifdef THP_HISTORY
-    ComPtr<ID3D11Buffer> ring;
+    ComPtr<ID3D11Buffer> ring,lighting;
     D3D11_BUFFER_DESC prior{};
     prior.ByteWidth=65536;prior.Usage=D3D11_USAGE_DYNAMIC;
     prior.BindFlags=D3D11_BIND_CONSTANT_BUFFER;prior.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
     CHECK(SUCCEEDED(d->CreateBuffer(&prior,nullptr,&ring)));
+    CHECK(SUCCEEDED(d->CreateBuffer(&prior,nullptr,&lighting)));
 #endif
     auto started=thp_dx11_start_v1(log.c_str());
     if(!started){
@@ -160,6 +161,9 @@ int main(){
         CHECK(SUCCEEDED(b->Map(ring.Get(),0,D3D11_MAP_WRITE_NO_OVERWRITE,0,&mapped)));
         std::memset(static_cast<unsigned char*>(mapped.pData)+256,0x11,3072);
         b->Unmap(ring.Get(),0);
+        CHECK(SUCCEEDED(b->Map(lighting.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped)));
+        std::memset(mapped.pData,0,256);
+        b->Unmap(lighting.Get(),0);
         b1->VSSetConstantBuffers1(0,1,ring.GetAddressOf(),&offset_vec,&len_vec);
         b->DrawIndexed(3,0,0);
         ComPtr<ID3D11CommandList> batch;
@@ -177,6 +181,7 @@ int main(){
     CHECK(text.find("THP_HISTORY_READY")!=std::string::npos);
     CHECK(text.find("cb_created=0 retained_map=")!=std::string::npos);
     CHECK(text.find("retained_map=0 ")==std::string::npos);
+    CHECK(text.find("bind_after_unmap=1 current=0")!=std::string::npos);
     CHECK(text.find("THP_HISTORY ordinal=")!=std::string::npos);
     CHECK(text.find("cb_sha=496d96796059ec6e4bd9860e286812bcd11e1cffc23b8eeb4cc0b6b60b612aaa")!=std::string::npos);
     CHECK(text.find("THP_HISTORY_STATUS queued=1 executed=1 collected=1")!=std::string::npos);
