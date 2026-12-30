@@ -720,6 +720,7 @@ mod tests {
         getter: *mut std::ffi::c_void,
         run: SceneFn,
         shader: Vec<u8>,
+        custom: Vec<u8>,
     }
     struct Callbacks {
         prepare: Prepare,
@@ -754,11 +755,21 @@ mod tests {
                         hex(hash(&shader).unwrap()),
                         "06a508314174ad6051889e3150172df250c2b874d257bba0fe0737d7992e85e0"
                     );
+                    let n = u32::from_le_bytes(stream[..4].try_into().unwrap()) as usize;
+                    assert!((120..=64 * 1024 * 1024).contains(&n) && n <= stream.len() - 4);
+                    let custom = stream[4..4 + n].to_vec();
+                    stream.drain(..4 + n);
+                    assert_eq!(&custom[..8], b"THPCC001");
+                    assert_eq!(
+                        hex(hash(&custom).unwrap()),
+                        env::var("THP_CC_CATALOG_SHA256").unwrap()
+                    );
                     // SAFETY: ABI exported by the digest-checked WARP test helper.
                     Some(SceneCall {
                         image,
                         getter,
                         shader,
+                        custom,
                         run: unsafe { transmute::<*mut c_void, SceneFn>(scene_fn) },
                     })
                 } else {
@@ -954,7 +965,7 @@ mod tests {
                 assert!(s == &v[20..28], "packed joint or weight mismatch");
             }
             validate_layout(view, &g, &slots);
-            if let Some(scene) = api.scene.as_ref().filter(|_| ea) {
+            if let Some(scene) = api.scene.as_ref() {
                 // The scene verifier currently qualifies whole 16-bit draws.
                 // Keep the independent width-4 profile regression above.
                 let ib16: Vec<u8> = g
@@ -963,7 +974,11 @@ mod tests {
                     .flatten()
                     .flat_map(|i| u16::try_from(*i).unwrap().to_le_bytes())
                     .collect();
+                let selected = if ea { &catalog } else { &scene.custom };
                 let render = Input {
+                    evidence: REQUIRED,
+                    catalog: span(selected),
+                    content_sha256: selected[56..88].try_into().unwrap(),
                     ib_width: 2,
                     ib: span(&ib16),
                     ..input

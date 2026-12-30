@@ -28,38 +28,49 @@ def digest(data):
 
 
 def channel_map(data):
-    """Read v15 slot hashes and the GEOM palette order of first positive use."""
+    """Resolve first-use slots from a complete, version-checked GEOM tail."""
     start = 0 if data.startswith(b"GEOM") else 44
-    if struct.unpack_from("<I", data, start+4)[0] != 15:
-        raise ValueError("Unsupported GEOM version")
+    version = struct.unpack_from("<I", data, start+4)[0]
     s = mesh_segments(data, start)
-    pos = s["index_offset"] + s["index_extent"]
-    table = start + 12 + struct.unpack_from("<I",data,start+8)[0]
-    if table + struct.unpack_from("<I",data,start+12)[0] != len(data):
-        raise ValueError("Bad TGI table")
-    def word():
-        nonlocal pos
-        value = struct.unpack_from("<I",data,pos)[0]
-        pos += 4
-        return value
-    stitches = word()
-    if stitches > (table-pos)//8:
-        raise ValueError("Bad stitch count")
-    for _ in range(stitches):
-        word()
-        size = word()
-        pos += 8*size
-    seams = word()
-    pos += 6*seams
-    slots = word()
-    pos += 66*slots
-    count = word()
-    if not 1 <= count <= 256:
-        raise ValueError("Unsupported palette count")
-    bones = [word() for _ in range(count)]
-    states = word()
-    if len(set(bones)) != count or pos+20*states != table:
-        raise ValueError("Invalid palette or state extent")
+    if version in (12, 13, 14):
+        from hairphysics import geom
+        meta = geom.extract(data, full=True)["metadata"]
+        tail = meta["decoded_tail"]
+        bones = [int(key, 16) for key in tail["bone_hashes"]]
+        count = len(bones)
+        if (meta["geom_version"] != version or not tail["static_tail_decoded"]
+                or not 1 <= count <= 256 or len(set(bones)) != count):
+            raise ValueError("Invalid legacy palette")
+    elif version == 15:
+        pos = s["index_offset"] + s["index_extent"]
+        table = start + 12 + struct.unpack_from("<I",data,start+8)[0]
+        if table + struct.unpack_from("<I",data,start+12)[0] != len(data):
+            raise ValueError("Bad TGI table")
+        def word():
+            nonlocal pos
+            value = struct.unpack_from("<I",data,pos)[0]
+            pos += 4
+            return value
+        stitches = word()
+        if stitches > (table-pos)//8:
+            raise ValueError("Bad stitch count")
+        for _ in range(stitches):
+            word()
+            size = word()
+            pos += 8*size
+        seams = word()
+        pos += 6*seams
+        slots = word()
+        pos += 66*slots
+        count = word()
+        if not 1 <= count <= 256:
+            raise ValueError("Unsupported palette count")
+        bones = [word() for _ in range(count)]
+        states = word()
+        if len(set(bones)) != count or pos+20*states != table:
+            raise ValueError("Invalid palette or state extent")
+    else:
+        raise ValueError("Unsupported GEOM version")
     offsets = {}
     width = 0
     for kind,_,size in s["layout"]:

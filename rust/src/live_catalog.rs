@@ -1,4 +1,4 @@
-//! Borrowed, versioned EA metadata. Build once from configured providers using
+//! Borrowed, versioned EA or separately qualified custom metadata. Build once from configured providers using
 //! tools/pack_live_catalog.py. Loading verifies the caller-pinned inventory
 //! revision and game, plus the complete record payload. The caller invalidates
 //! the cache on provider changes. No package scans, filesystem I/O or actor
@@ -120,7 +120,7 @@ impl<'a> Catalog<'a> {
         content_sha256: Digest,
     ) -> Result<Self, Error> {
         if bytes.len() < HEADER
-            || &bytes[..8] != b"THPEA001"
+            || !matches!(&bytes[..8], b"THPEA001" | b"THPCC001")
             || u32_at(bytes, 8) != 1
             || u32_at(bytes, 12) != ROW as u32
             || u32_at(bytes, 20) != 2
