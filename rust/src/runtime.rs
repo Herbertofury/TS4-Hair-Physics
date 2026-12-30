@@ -119,16 +119,21 @@ pub enum RenderFallback { Missing, Busy, Poisoned, Stale, WrongIdentity }
 /// Arc allocation/position storage are prepared on the worker. Prefer the
 /// bounded borrowed callback path on the render thread; no Arc clone/drop or
 /// mesh copy. A failed read means native draw.
-#[derive(Default)]
-pub struct FrameMailbox { latest:Mutex<Option<Arc<CompletedFrame>>> }
+pub struct FrameMailbox { owner: HairIdentity, latest:Mutex<Option<Arc<CompletedFrame>>> }
 impl FrameMailbox {
-    pub fn new()->Self {Self::default()}
+    /// Bind to one authoritative, immutable render-instance generation before
+    /// dispatching work. The owner creates a new mailbox on outfit/mesh/rig,
+    /// lot, device, form or instance transition; delayed jobs retain the old
+    /// mailbox and cannot repopulate the new one.
+    pub fn new(owner:HairIdentity)->Self {Self{owner,latest:Mutex::new(None)}}
     pub fn publish_worker(&self, expected:HairIdentity, frame:Arc<CompletedFrame>)->PublishResult{
-        if frame.key!=expected || frame.pose_generation==0 || frame.topology_generation==0 || frame.collider_generation==0 || frame.positions.is_empty() || frame.positions.len()>250_000 ||
+        if frame.key!=expected {return PublishResult::Invalid;}
+        if expected!=self.owner {return PublishResult::Obsolete;}
+        if frame.pose_generation==0 || frame.topology_generation==0 || frame.collider_generation==0 || frame.positions.is_empty() || frame.positions.len()>250_000 ||
             !frame.positions.iter().all(|v| v.finite() && v.x.abs()<=1e6 && v.y.abs()<=1e6 && v.z.abs()<=1e6)
         {return PublishResult::Invalid;}
         let mut lock=match self.latest.lock(){Ok(v)=>v,Err(_)=>return PublishResult::Poisoned};
-        if lock.as_ref().is_some_and(|old| old.tick>=frame.tick && old.key==frame.key){return PublishResult::Obsolete;}
+        if lock.as_ref().is_some_and(|old| old.tick>=frame.tick){return PublishResult::Obsolete;}
         *lock=Some(frame);
         PublishResult::Accepted
     }
@@ -180,7 +185,7 @@ mod tests {
         assert!(style_config(StyleKind::Short,f32::NAN).is_none());
     }
     #[test] fn nonblocking_and_identity_rejection(){
-        let m=FrameMailbox::new();let a=key(1);let b=key(2);
+        let a=key(1);let b=key(2);let m=FrameMailbox::new(a);
         assert_eq!(m.try_read(a,1,2).unwrap_err(),RenderFallback::Missing);
         assert_eq!(m.publish_worker(a,frame(a,10)),PublishResult::Accepted);
         assert_eq!(m.try_read(a,10,2).unwrap().tick,10);
@@ -194,6 +199,21 @@ mod tests {
         drop(guard);
         let mut occult=a;occult.occult_form=6;
         assert_eq!(m.try_read(occult,10,2).unwrap_err(),RenderFallback::WrongIdentity);
+    }
+    #[test] fn delayed_worker_cannot_replace_other_instance_frame(){
+        let a=key(1); let b=key(2); let mailbox=FrameMailbox::new(b);
+        assert_eq!(mailbox.publish_worker(a,frame(a,1)),PublishResult::Obsolete);
+        assert_eq!(mailbox.publish_worker(b,frame(b,10)),PublishResult::Accepted);
+        assert_eq!(mailbox.publish_worker(a,frame(a,11)),PublishResult::Obsolete);
+        assert_eq!(mailbox.try_read(b,11,1).unwrap().tick,10);
+        assert_eq!(mailbox.publish_worker(b,frame(b,10)),PublishResult::Obsolete);
+        let old=FrameMailbox::new(a);
+        assert_eq!(old.publish_worker(a,frame(a,12)),PublishResult::Accepted);
+        let mut returned=a; returned.instance_generation+=1;
+        let new=FrameMailbox::new(returned);
+        assert_eq!(new.publish_worker(returned,frame(returned,13)),PublishResult::Accepted);
+        assert_eq!(new.publish_worker(a,frame(a,14)),PublishResult::Obsolete);
+        assert_eq!(new.try_read(returned,14,1).unwrap().tick,13);
     }
     #[test] fn body_physics_conflict_and_short_tip_policy(){
         let mut p=ActivationProof{installed_patch_verified:true,renderer_verified:true,exact_hair_draw_verified:true,actual_pose_and_morph_generation_verified:true,exclusive_deformation_ownership_verified:true,..ActivationProof::default()};
