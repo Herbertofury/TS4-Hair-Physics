@@ -47,6 +47,7 @@ pub enum FrameError {
 pub struct PosedInstance {
     draw: DrawIdentity,
     layout: GuideLayout,
+    source_vertices: Box<[Vec3]>,
     triangles: Vec<[u32; 3]>,
     guides: Vec<DrivenGuide>,
     previous: Vec<Vec3>,
@@ -134,6 +135,7 @@ impl PosedInstance {
         Ok(Self {
             draw,
             layout,
+            source_vertices: vertices.into(),
             triangles,
             guides,
             native: previous.clone(),
@@ -159,6 +161,23 @@ impl PosedInstance {
     pub fn certified_interval(&self) -> Option<(&CompletedFrame, &CompletedFrame, &[[u32; 3]])> {
         self.certificate?;
         Some((&self.scratch, &self.current, &self.triangles))
+    }
+    pub(crate) fn stream_data(
+        &self,
+    ) -> (
+        DrawIdentity,
+        &Arc<CompletedFrame>,
+        &[Vec3],
+        &[[u32; 3]],
+        &[crate::deform::VertexBinding],
+    ) {
+        (
+            self.draw,
+            &self.current,
+            &self.source_vertices,
+            &self.triangles,
+            &self.layout.vertex_bindings,
+        )
     }
     pub fn changed_vertices(&self) -> usize {
         self.changed
@@ -222,6 +241,7 @@ impl PosedInstance {
             Ok((certificate, changed)) => {
                 std::mem::swap(&mut self.previous, &mut self.native);
                 std::mem::swap(&mut self.current, &mut self.scratch);
+                self.source_vertices.copy_from_slice(input.vertices);
                 self.draw = d;
                 self.certificate = Some(certificate);
                 self.changed = changed;
