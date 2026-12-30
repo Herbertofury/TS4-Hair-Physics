@@ -201,6 +201,17 @@ static bool run(const Program *programs,const float *points,const UINT *corners,
     Contract mainKey{c.Get(),primary.ia.Get(),primary.vs.Get(),1,2,owner,topology,7,9,UINT(programs[6].len)};
     std::memcpy(mainKey.hash.data(),programs[6].digest,65);
     CurrentPose current;CHECK(current.prepare(mainKey,elements,11,skin,4,&root,1));
+    auto &shadowProducer=passes[3];CHECK(programs[3].id==931);
+    auto shadowKey=mainKey;
+    shadowKey.layout=shadowProducer.ia.Get();
+    shadowKey.vs=shadowProducer.vs.Get();
+    shadowKey.bytes=UINT(programs[3].len);
+    std::memcpy(shadowKey.hash.data(),programs[3].digest,65);
+    CurrentPose paired;
+    CHECK(!paired.prepare(mainKey,elements,11,skin,4,&root,1,992));
+    CHECK(!paired.prepare(shadowKey,elements,11,skin,4,&root,1,933));
+    CHECK(paired.prepare(shadowKey,elements,11,skin,4,&root,1,992));
+    Buffer capturedAxes[6][2],capturedPose[6][2],pairedFlags[6];
     const UINT chain[]={0,1,2}, guide[]={0,3,2,0};
     constexpr UINT one=0x3f800000;
     const UINT weights[]={0,0,0,0,1,1,0,one,2,2,0,one,2,2,0,one};
@@ -222,6 +233,24 @@ static bool run(const Program *programs,const float *points,const UINT *corners,
         if(k==1)for(auto &pass:passes)draw(pass,9,nullptr,nullptr);
         bind(primary);
         Output live{};CHECK(current.dispatch(f,f,live)&&live.axes);
+        auto sf=f;sf.contract=shadowKey;sf.object.buffer=shadowProducer.obj.Get();
+        bind(shadowProducer);
+        Output companion{};CHECK(paired.dispatch(sf,sf,companion)&&companion.axes);
+        for(unsigned j=0;j<2;++j){
+            auto &output=j?companion:live;
+            ComPtr<ID3D11Resource> axesView,poseView;
+            output.axes->GetResource(&axesView);
+            output.pose->GetResource(&poseView);
+            DX(make(128,0,nullptr,capturedAxes[k][j]));
+            DX(make(185*16,0,nullptr,capturedPose[k][j]));
+            c->CopyResource(capturedAxes[k][j].Get(),axesView.Get());
+            c->CopyResource(capturedPose[k][j].Get(),poseView.Get());
+        }
+        ComPtr<ID3D11Resource> statusView;
+        companion.guard->GetResource(&statusView);
+        DX(make(64,0,nullptr,pairedFlags[k]));
+        c->CopyResource(pairedFlags[k].Get(),statusView.Get());
+        bind(primary);
         step.stamp={owner,f.tick,f.frame,f.pose,topology,7,f.draw,contact+k,100+k,4,127};
         step.reset=false; // First tick and resume must rebase automatically.
         capsule[9]=capsule[13]=k==2?-1.f:1.f;
@@ -299,6 +328,19 @@ static bool run(const Program *programs,const float *points,const UINT *corners,
         std::printf("VS%u %s Rust contact -> guarded GS PASS valid=1 native_exact=7 bytes_per_pass=%u\n",
             id,deferred?"deferred":"immediate",6*pass.stride);
     }
+    for(UINT k=0;k<6;++k){
+        float axes[2][32]{},positions[2][185*4]{};
+        UINT valid[16]{};
+        DX(read(pairedFlags[k],valid,64));
+        CHECK(valid[0]==0 && valid[3]==4);
+        for(UINT j=0;j<2;++j){
+            DX(read(capturedAxes[k][j],axes[j],128));
+            DX(read(capturedPose[k][j],positions[j],185*16));
+        }
+        CHECK(!std::memcmp(axes[0],axes[1],128));
+        CHECK(!std::memcmp(positions[0],positions[1],185*16));
+    }
+    std::printf("VS931/992 %s paired basis and pose byte-exact ticks=6\n",deferred?"deferred":"immediate");
     float motion[48]{};
     DX(read(movedDelta,motion,sizeof(motion)));
     for(UINT i=0;i<6;++i){

@@ -501,12 +501,22 @@ fn sensor<'a>(
         mask |= 1u64 << j.slot;
     }
     let mut stage_mask = 0;
+    let mut first_streams = None;
     for p in commands {
         let v = views
             .iter()
             .find(|v| v.d.pass.ordinal == p.ordinal)
             .ok_or(())?;
         let data = v.d;
+        // Same handles and posed positions do not guarantee identical
+        // normal, tangent or morph lanes between command lists. Verify
+        // the complete bound bytes before sharing a correction.
+        let streams = (v.ib, v.vb, v.morph, v.cb1.get(..16).ok_or(())?);
+        if let Some(first) = first_streams {
+            need(streams == first)?;
+        } else {
+            first_streams = Some(streams);
+        }
         need(
             *p == data.pass
                 && data.source == a.source
@@ -1086,6 +1096,29 @@ mod tests {
             ] {
                 assert!(prepare(Scene {
                     actors: one(&bad),
+                    ..s
+                })
+                .is_null());
+            }
+            // Positions and active weights still match here. The first
+            // changed byte is tangent X, the second is a morph normal.
+            let mut other_base = b.vb.to_vec();
+            other_base[28] ^= 1;
+            let mut other_morph = b.morph.to_vec();
+            other_morph[8] ^= 1;
+            for changed in [
+                Draw {
+                    vb: span(&other_base),
+                    ..shadow
+                },
+                Draw {
+                    morph: span(&other_morph),
+                    ..shadow
+                },
+            ] {
+                let mismatched = [a, changed];
+                assert!(prepare(Scene {
+                    draws: span(&mismatched),
                     ..s
                 })
                 .is_null());

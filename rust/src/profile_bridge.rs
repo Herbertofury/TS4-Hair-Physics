@@ -750,11 +750,18 @@ mod tests {
             |[prepare, view, release], [image, getter, scene_fn]| {
                 let scene = if env::var("THP_GUIDE_SCENE").as_deref() == Ok("1") {
                     assert!(!scene_fn.is_null() && !image.is_null() && !getter.is_null());
-                    let shader: Vec<_> = stream.drain(..4024).collect();
+                    let mut shader: Vec<_> = stream.drain(..4024).collect();
                     assert_eq!(
                         hex(hash(&shader).unwrap()),
                         "06a508314174ad6051889e3150172df250c2b874d257bba0fe0737d7992e85e0"
                     );
+                    if env::var("THP_GUIDE_SHADOW_FIRST").as_deref() == Ok("1") {
+                        assert_eq!(
+                            hex(hash(&stream[..1756]).unwrap()),
+                            "730aa2d7b0ae6ce5e3f35c412f79b216606fd0024112a3bbf521584fe08025d4"
+                        );
+                        shader.extend(stream.drain(..1756));
+                    }
                     let n = u32::from_le_bytes(stream[..4].try_into().unwrap()) as usize;
                     assert!((120..=64 * 1024 * 1024).contains(&n) && n <= stream.len() - 4);
                     let custom = stream[4..4 + n].to_vec();

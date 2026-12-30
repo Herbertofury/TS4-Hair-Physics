@@ -220,12 +220,14 @@ extern "C" __declspec(dllexport) int get_profile_callbacks_v1(HMODULE image,void
     std::memcpy(out,items,sizeof(items));
     return 0;
 }
+extern "C" int check_pair(const ts4hp::EngineApi*,const thp_profile_input_v1*,const float*,
+                         const void*,size_t,const char*,const void*,size_t,const char*);
 extern "C" int check_scene(const ts4hp::EngineApi*,const thp_profile_input_v1*,const float*,
                           const void*,size_t,const char*);
 extern "C" __declspec(dllexport) int check_packaged_scene_v1(HMODULE image,void *getter,
     const thp_profile_input_v1 *input,const float *xyz,const void *vs,size_t length)try{
     const auto *api=verified_api(image,getter);
-    if(!api || !xyz || !input || !vs || length!=4024 ||
+    if(!api || !xyz || !input || !vs || (length!=4024 && length!=4024+1756) ||
        !in_image(image,reinterpret_cast<const void*>(api->prepare_witness)) ||
        !in_image(image,reinterpret_cast<const void*>(api->drop_witness)) ||
        !in_image(image,reinterpret_cast<const void*>(api->capture_pass)) ||
@@ -233,5 +235,11 @@ extern "C" __declspec(dllexport) int check_packaged_scene_v1(HMODULE image,void 
        !in_image(image,reinterpret_cast<const void*>(api->begin)) ||
        !in_image(image,reinterpret_cast<const void*>(api->issue)) ||
        !in_image(image,reinterpret_cast<const void*>(api->destroy)))return -2;
+    if(length==4024+1756){
+        const auto *shadow=static_cast<const unsigned char*>(vs)+4024;
+        return check_pair(api,input,xyz,vs,4024,
+            "06a508314174ad6051889e3150172df250c2b874d257bba0fe0737d7992e85e0",shadow,1756,
+            "730aa2d7b0ae6ce5e3f35c412f79b216606fd0024112a3bbf521584fe08025d4");
+    }
     return check_scene(api,input,xyz,vs,length,"06a508314174ad6051889e3150172df250c2b874d257bba0fe0737d7992e85e0");
 }catch(...){return -1;}

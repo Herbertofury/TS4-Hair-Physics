@@ -105,12 +105,15 @@ bool make_output(ID3D11Device *d,UINT bytes,UINT elements,DXGI_FORMAT format,
 }
 }
 bool CurrentPose::prepare(const Contract &key,const D3D11_INPUT_ELEMENT_DESC *ia,u32 elements,
-    const Skin *skin,u32 vertices,const u32 *roots,u32 nroots) noexcept {
+    const Skin *skin,u32 vertices,const u32 *roots,u32 nroots,u32 companion_stage) noexcept {
     if(device_ || !key.context || !key.device_generation || !key.context_generation ||
         !key.owner || !key.topology || !key.palette || !key.stage_generation ||
         !layout_ok(ia,elements) || !skin || !vertices || vertices>250000 ||
         !roots || !nroots || nroots>vertices)return false;
     const UINT vs=observed_stage(key.bytes,key.hash.data());
+    // VS931 does not consume normals or tangents itself. Only the
+    // independently matched 992 stream gives the shared axes meaning.
+    if(companion_stage && (vs!=931 || companion_stage!=992))return false;
     switch(vs){
     case 900:case 931:palette_start_=4;row_count_=184;break;
     case 902:palette_start_=8;row_count_=188;break;
@@ -155,7 +158,7 @@ bool CurrentPose::prepare(const Contract &key,const D3D11_INPUT_ELEMENT_DESC *ia
        !make_input(d.Get(),nroots*4,DXGI_FORMAT_R32_UINT,nroots,roots,&data[3],&in[3]) ||
        !make_output(d.Get(),n*16,n,DXGI_FORMAT_R32G32B32A32_FLOAT,&uav[0],&out[0]) ||
        !make_output(d.Get(),64,16,DXGI_FORMAT_R32_UINT,&uav[1],&out[1]))return false;
-    if((vs==933 || vs==992) &&
+    if((vs==933 || vs==992 || companion_stage==992) &&
        !make_output(d.Get(),32*vertices,2*vertices,DXGI_FORMAT_R32G32B32A32_FLOAT,&uav[2],&out[2]))return false;
     device_.Swap(d);shader_.Swap(first);finalize_.Swap(second);constants_.Swap(params);
     for(int i=0;i<4;++i){data_[i].Swap(data[i]);inputs_[i].Swap(in[i]);}

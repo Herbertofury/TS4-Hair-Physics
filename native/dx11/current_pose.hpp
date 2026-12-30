@@ -36,7 +36,7 @@ struct Frame {
     u64 frame{},pose{},draw{},serial{};
     // Deferred: the recorder has observed every relevant command since
     // reset, including predication and CS state. No stale snapshots allowed.
-    // CS, b0..2, t0..3 and u0..1 (also u2 on VS933/992) must be empty.
+    // CS, b0..2, t0..3 and u0..1 (also u2 when preparing shading axes) must be empty.
     // Unbind prior result SRVs
     // in every consumer stage before reuse. Draw IDs must be unique lane-wide.
     bool complete{},compute_slots_empty{},unpredicated{};
@@ -50,7 +50,8 @@ struct Output {
     ID3D11ShaderResourceView *pose{},*guard{};
     u32 vertices{},roots{};
     u64 draw{},frame{},pose_generation{};
-    // VS933/992 only. Buffer<float4> at [2*i] = world normal and [2*i+1]
+    // VS933/992, or the verified VS931 producer of a VS992 pair.
+    // Buffer<float4> at [2*i] = world normal and [2*i+1]
     // = world tangent, both w=0. Same current draw guard as pose.
     ID3D11ShaderResourceView *axes{};
     ID3D11DeviceContext1 *context{};
@@ -83,7 +84,7 @@ public:
     CurrentPose(const CurrentPose&)=delete;
     CurrentPose &operator=(const CurrentPose&)=delete;
     bool prepare(const Contract&,const D3D11_INPUT_ELEMENT_DESC*,u32 elements,
-                 const Skin*,u32 vertices,const u32 *root_indices,u32 roots) noexcept;
+                 const Skin*,u32 vertices,const u32 *root_indices,u32 roots,u32 companion_stage=0) noexcept;
     // True means enqueued, not that the GPU accepted the data. A false
     // return clears Output. Neither path takes ownership of a draw.
     bool dispatch(const Frame &live,const Frame &qualified,Output&) noexcept;

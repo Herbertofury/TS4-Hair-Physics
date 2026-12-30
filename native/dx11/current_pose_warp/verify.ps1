@@ -71,6 +71,7 @@ foreach($vs in $stages){
     }
 }
 foreach($mode in @('immediate','deferred')){
+    if(@($moved|Where-Object {$_ -eq "VS931/992 $mode paired basis and pose byte-exact ticks=6"}).Count -ne 1){throw "Missing $mode paired basis result"}
     if(@($moved|Where-Object {$_ -like "Current pose -> GPU guides -> 7 guarded passes $mode PASS*"}).Count -ne 1){throw "Missing $mode GPU solver"}
 }
 $lines+=$moved

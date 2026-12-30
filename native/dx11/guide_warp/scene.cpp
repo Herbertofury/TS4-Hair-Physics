@@ -172,11 +172,14 @@ constexpr D3D11_INPUT_ELEMENT_DESC fields[]={
 #define NEED(x) do{if(!(x)){std::fprintf(stderr,"scene step=%u line=%d failed %s\n",step,__LINE__,#x);return __LINE__;}}while(false)
 #define DXSC(x) NEED(SUCCEEDED(x))
 }
-extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v1* input,
-    const float* xyz,const void* vs992,size_t bytes,const char* digest)try{
+static int run_scene(const ts4hp::EngineApi* api,const thp_profile_input_v1* input,
+    const float* xyz,const void* vs992,size_t bytes,const char* digest,
+    const void *vs931,size_t shadow_bytes,const char *shadow_digest,bool pair)try{
     u32 step=0;
     NEED(api && input && input->catalog.data && input->ib_width==2 && xyz && vs992 &&
          api->bytes==sizeof(*api) && api->version==1 && observed_stage(bytes,digest)==992);
+    NEED(!pair || (vs931 && shadow_digest && observed_stage(shadow_bytes,shadow_digest)==931));
+    const u32 passes=pair?2u:1u,mask=pair?72u:64u;
     Lifetime life{api};
     NEED(api->prepare_profile(input,&life.profile)==0 && life.profile);
     thp_profile_layout_v1 model{};
@@ -223,7 +226,29 @@ extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v
         D3D11_SUBRESOURCE_DATA sub{data,0,0};
         return d->CreateBuffer(&b,data?&sub:nullptr,&buf);
     };
-    Buffer v,m,ib,obj,scales,render,light,sky;
+    Buffer v,m,ib,obj,scales,render,light,sky,shadow_object;
+    ComPtr<ID3D11DeviceContext1> shadow,visible;
+    ComPtr<ID3D11VertexShader> shadow_vs;
+    ComPtr<ID3D11InputLayout> shadow_ia;
+    ComPtr<ID3D11PixelShader> shadow_ps;
+    ComPtr<ID3D11Query> shadow_stats;
+    Target shadow_target;
+    float shadow_constants[736]{};
+    if(pair){
+        ComPtr<ID3D11DeviceContext> first,second;
+        DXSC(d->CreateDeferredContext(0,&first));DXSC(d->CreateDeferredContext(0,&second));
+        DXSC(first.As(&shadow));DXSC(second.As(&visible));NEED(shadow.Get()!=visible.Get());
+        DXSC(d->CreateVertexShader(vs931,shadow_bytes,nullptr,&shadow_vs));
+        DXSC(d->CreateInputLayout(fields,11,vs931,shadow_bytes,&shadow_ia));
+        DXSC(make(nullptr,sizeof(shadow_constants),4,shadow_object));
+        for(UINT i=0;i<60;++i)std::memcpy(shadow_constants+16+12*i,identity,48);
+        const char ps931[]="float4 main(float4 p:SV_Position):SV_Target{return float4(p.xyz,1);}";
+        ComPtr<ID3DBlob> code;
+        DXSC(D3DCompile(ps931,sizeof(ps931)-1,nullptr,nullptr,nullptr,"main","ps_5_0",
+             D3DCOMPILE_ENABLE_STRICTNESS|D3DCOMPILE_WARNINGS_ARE_ERRORS,0,&code,nullptr));
+        DXSC(d->CreatePixelShader(code->GetBufferPointer(),code->GetBufferSize(),nullptr,&shadow_ps));
+        NEED(shadow_target.make(d.Get()));
+    }else visible=c;
     DXSC(make(vb.data(),span(vb).bytes,D3D11_BIND_VERTEX_BUFFER,v));
     DXSC(make(morph.data(),span(morph).bytes,D3D11_BIND_VERTEX_BUFFER,m));
     DXSC(make(input->ib.data,input->ib.bytes,D3D11_BIND_INDEX_BUFFER,ib));
@@ -254,6 +279,24 @@ extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v
     auto clear_targets=[&](){for(auto *view:rt)c->ClearRenderTargetView(view,clear);};
     ComPtr<ID3D11Query> stats;
     D3D11_QUERY_DESC qd{D3D11_QUERY_PIPELINE_STATISTICS,0};DXSC(d->CreateQuery(&qd,&stats));
+    if(pair)DXSC(d->CreateQuery(&qd,&shadow_stats));
+    // Both lists have their own complete recording state. The immediate
+    // context renders only the independent native reference and executes
+    // the two reserved lists in the verified order.
+    auto bind_lane=[&](ID3D11DeviceContext1 *lane,bool producer){
+        lane->ClearState();
+        ID3D11Buffer *cb[]={producer?shadow_object.Get():obj.Get(),scales.Get(),render.Get(),nullptr,light.Get(),sky.Get()};
+        lane->VSSetConstantBuffers(0,6,cb);
+        lane->VSSetShader(producer?shadow_vs.Get():vs.Get(),nullptr,0);
+        lane->PSSetShader(producer?shadow_ps.Get():ps.Get(),nullptr,0);
+        lane->IASetInputLayout(producer?shadow_ia.Get():ia.Get());
+        lane->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        lane->IASetVertexBuffers(0,2,streams,strides,offsets);lane->IASetIndexBuffer(ib.Get(),DXGI_FORMAT_R16_UINT,0);
+        lane->RSSetViewports(1,&viewport);lane->RSSetState(rs.Get());
+        lane->OMSetRenderTargets(producer?1u:2u,producer?shadow_target.view.GetAddressOf():rt,nullptr);
+        if(producer)lane->ClearRenderTargetView(shadow_target.view.Get(),clear);
+        else for(auto *view:rt)lane->ClearRenderTargetView(view,clear);
+    };
     std::vector<ThpWitnessElement> elems;
     for(const auto &f:fields){
         ThpWitnessElement e{};std::memcpy(e.semantic,f.SemanticName,std::strlen(f.SemanticName));
@@ -262,21 +305,30 @@ extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v
     }
     static std::atomic<u64> next{100};
     const u64 epoch=next++;
-    ThpRenderStamp stamp{epoch,81,model.casp_instance,82,83,1,0,0,model.geom_instance,model.lod,1,1,1,84,85,86,87,1,64};
+    ThpRenderStamp stamp{epoch,81,model.casp_instance,82,83,1,0,0,model.geom_instance,model.lod,1,1,1,84,85,86,87,1,mask};
     Contract primary{c.Get(),ia.Get(),vs.Get(),86,88,epoch,84,85,89,UINT(bytes)};
     std::memcpy(primary.hash.data(),digest,65);
-    EnginePass pass{};
+    EnginePass group[2]{};auto &pass=group[passes-1];
     auto &r=pass.state;auto &mesh=r.mesh;
-    r.context=c.Get();r.context_generation=88;r.topology=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;r.stride=36;
+    r.context=visible.Get();r.context_generation=88;r.topology=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;r.stride=36;
     r.complete=r.no_stream_output=r.gpu_slots_verified=r.whole_constants=true;
     mesh={v.Get(),ib.Get(),ia.Get(),vs.Get(),ps.Get(),DXGI_FORMAT_R16_UINT,0,0,model.vertices,
           10,11,84,86,{model.triangles*3,1,0,0,0,false}};
     mesh.vs_hash=primary.hash;mesh.vs_bytes=UINT(bytes);mesh.shader_generation=89;mesh.pass_generation=90;
     mesh.morph=m.Get();mesh.morph_generation=12;mesh.morph_stride=16;
-    mesh.owner_token=epoch;mesh.palette_generation=85;mesh.required_passes=64;
+    mesh.owner_token=epoch;mesh.palette_generation=85;mesh.required_passes=mask;
+    if(pair){
+        auto &p=group[0].state;
+        p=r;p.context=shadow.Get();p.context_generation=188;
+        p.mesh.layout=shadow_ia.Get();p.mesh.vs=shadow_vs.Get();p.mesh.ps=shadow_ps.Get();
+        p.mesh.shader_generation=189;p.mesh.pass_generation=190;
+        p.mesh.vs_bytes=UINT(shadow_bytes);
+        std::memcpy(p.mesh.vs_hash.data(),shadow_digest,65);
+        primary={shadow.Get(),p.mesh.layout,p.mesh.vs,86,188,epoch,84,85,189,UINT(shadow_bytes),p.mesh.vs_hash};
+    }
     ThpWitnessScene scene{};
     scene.abi_bytes=sizeof(scene);scene.version=1;scene.selected_owner=epoch;
-    scene.expected_clients=scene.expected_actors=scene.expected_draws=1;
+    scene.expected_clients=scene.expected_actors=1;scene.expected_draws=passes;
     std::memcpy(scene.game_sha256,input->game_sha256,32);
     std::memcpy(scene.content_sha256,input->content_sha256,32);
     scene.catalog=input->catalog;NEED(hash_data(scene.catalog.data,scene.catalog.bytes,scene.catalog_sha256));
@@ -284,19 +336,26 @@ extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v
     const u64 part=input->casp.instance;
     ThpWitnessClient client{81,82,0,0,0,one(part)};
     ThpWitnessActor actor{};
-    ThpRenderPass planned{};
-    actor.commands=one(planned);actor.joints=span(joints);actor.positions=span(actor_points);
-    ThpWitnessDraw draw{};
+    ThpRenderPass commands[2]{};
+    auto &planned=commands[passes-1];
+    actor.commands={commands,sizeof(commands[0])*passes};actor.joints=span(joints);actor.positions=span(actor_points);
+    ThpWitnessDraw observations[2]{};auto &draw=observations[passes-1];
     draw.phase=1;draw.instances=1;draw.ib_width=2;draw.vb_stride=36;draw.morph_stride=16;
     draw.shader_bytes=UINT(bytes);NEED(hash_data(vs992,bytes,draw.shader_sha256));
     draw.layout=span(elems);draw.ib=input->ib;draw.vb=span(vb);draw.morph=span(morph);
-    scene.sources=one(source);scene.clients=one(client);scene.actors=one(actor);scene.draws=one(draw);
+    scene.sources=one(source);scene.clients=one(client);scene.actors=one(actor);scene.draws={observations,sizeof(observations[0])*passes};
     const float capsule[]={-1,0,-4,.01f,1,0,-4,0,-1,0,-4,0,1,0,-4,0};
     float tip_motion=0,root_motion=0,reference_error=0;
     for(step=1;step<=4;++step){
         const bool is_tip=step==1 || step==2 || step==4;
         const auto &face=is_tip?tip:root;
-        stamp.frame=stamp.tick=stamp.pose=stamp.contact=step;
+        const u64 frame=step+u64(pair),firstExec=(step-1)*passes+1,visibleExec=firstExec+passes-1;
+        // Exercise both record orders. In the CAS trace, visible commands
+        // arrived first even though the shadow list executed first.
+        const bool visibleFirst=pair && step!=1;
+        const u64 ordinal=visibleFirst?visibleExec:firstExec;
+        const u64 last=visibleFirst?firstExec:visibleExec;
+        stamp.frame=frame;stamp.tick=stamp.pose=stamp.contact=step;
         const float dx=.00075f*float(step-1);
         std::memcpy(actor.world,identity,64);actor.world[3]=dx;
         for(u32 i=0;i<model.vertices;++i){
@@ -309,6 +368,12 @@ extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v
             for(UINT k=0;k<4;++k)sum+=double(cb2[4+4*i+k])*cb0[4*k+j];
             cb0[16+4*i+j]=float(sum);
         }
+        if(pair){
+            std::memcpy(shadow_constants,actor.world,64);
+            std::memcpy(cb4+32,cb2+4,64);
+            c->UpdateSubresource(shadow_object.Get(),0,nullptr,shadow_constants,0,0);
+            c->UpdateSubresource(light.Get(),0,nullptr,cb4,0,0);
+        }
         c->UpdateSubresource(obj.Get(),0,nullptr,cb0,0,0);
         c->UpdateSubresource(render.Get(),0,nullptr,cb2,0,0);
         clear_targets();c->DrawIndexed(model.triangles*3,0,0);
@@ -318,55 +383,134 @@ extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v
         if(native_error>1.e-5f)std::fprintf(stderr,"ref=%g,%g,%g actor=%g,%g,%g\n",native[0],native[1],native[2],
             actor_points[face.ids[0]][0],actor_points[face.ids[0]][1],actor_points[face.ids[0]][2]);
         NEED(native_error<1.e-5f);
-        scene.sample=scene.client_sample=actor.sample=draw.sample={epoch,1,1,step,step,86,83,1,1};
+        scene.sample=scene.client_sample=actor.sample=draw.sample={epoch,1,1,frame,step,86,83,1,1};
         actor.stamp=stamp;
-        planned={step,992,handle(vs.Get()),89,handle(v.Get()),10,handle(ib.Get()),11,handle(m.Get()),12,
-                 88,step,step,90,model.vertices,model.triangles*3};
-        draw.pass={step,992,handle(mesh.vs),mesh.shader_generation,handle(mesh.vertices),mesh.vertex_generation,
+        planned={last,992,handle(vs.Get()),89,handle(v.Get()),10,handle(ib.Get()),11,handle(m.Get()),12,
+                 88,last,visibleExec,90,model.vertices,model.triangles*3};
+        draw.pass={last,992,handle(mesh.vs),mesh.shader_generation,handle(mesh.vertices),mesh.vertex_generation,
             handle(mesh.indices),mesh.index_generation,handle(mesh.morph),mesh.morph_generation,
-            r.context_generation,step,step,mesh.pass_generation,mesh.vertex_count,mesh.range.count};
+            r.context_generation,last,visibleExec,mesh.pass_generation,mesh.vertex_count,mesh.range.count};
         draw.pose=step;
         draw.cb0={handle(obj.Get()),20,step,88,0,one(cb0)};
         draw.cb1={handle(scales.Get()),21,1,88,0,one(cb1)};
-        draw.cb4={handle(light.Get()),24,1,88,0,one(cb4)};
-        ThpRenderWitness *bad=nullptr;
-        ++planned.ordinal;NEED(!api->prepare_witness(&scene,&bad) && !bad);--planned.ordinal;
-        NEED(api->prepare_witness(&scene,&life.witness)==1 && life.witness);
-        pass.command_list=pass.execution=step;
-        r.pose_token=r.draw_token=r.serial=step;
-        r.expected_group={epoch,step,step,step,84,85,step,step,step,model.vertices,64};
+        draw.cb4={handle(light.Get()),24,pair?step:1u,88,0,one(cb4)};
+        pass.command_list=last;pass.execution=visibleExec;
+        r.pose_token=step;r.draw_token=r.serial=last;
+        r.expected_group={epoch,step,frame,step,84,85,ordinal,step,step,model.vertices,mask};
         for(u32 i=0;i<6;++i)if(constants[i])
-            r.pass.source[i]={constants[i],20+i,(i==0||i==2)?step:1u,0,0};
+            r.pass.source[i]={constants[i],20+i,(i==0||i==2||(pair&&i==4))?step:1u,0,0};
         cas::Constants values{{cb0,760},{cb2,72},{cb4,52},{cb5,52},{},{},step,0};
         NEED(api->capture_pass(&pass,&values)==1);
-        if(!life.session){
-            EngineSetup setup{life.profile,stamp,primary,fields,11,1,1,&pass};
-            life.session=api->create(&setup);NEED(life.session);
+        if(pair){
+            bind_lane(shadow.Get(),true);
+            bind_lane(visible.Get(),false);
+            auto &s=group[0].state;
+            s.draw_token=s.serial=ordinal;s.pose_token=step;
+            s.expected_group=r.expected_group;
+            s.pass.source=r.pass.source;
+            s.pass.source[0]={shadow_object.Get(),120,step,0,0};
+            group[0].command_list=ordinal;group[0].execution=firstExec;
+            auto transform=values;transform.object={shadow_constants,736};
+            NEED(api->capture_pass(&group[0],&transform)==1);
+            commands[0]={ordinal,931,handle(shadow_vs.Get()),189,handle(v.Get()),10,handle(ib.Get()),11,
+                handle(m.Get()),12,188,ordinal,firstExec,190,model.vertices,model.triangles*3};
+            auto &depth=observations[0];depth=draw;
+            depth.pass={ordinal,931,handle(s.mesh.vs),s.mesh.shader_generation,
+                handle(s.mesh.vertices),s.mesh.vertex_generation,handle(s.mesh.indices),s.mesh.index_generation,
+                handle(s.mesh.morph),s.mesh.morph_generation,s.context_generation,ordinal,firstExec,
+                s.mesh.pass_generation,s.mesh.vertex_count,s.mesh.range.count};
+            depth.shader_bytes=UINT(shadow_bytes);
+            NEED(hash_data(vs931,shadow_bytes,depth.shader_sha256));
+            depth.cb0={handle(shadow_object.Get()),120,step,188,0,one(shadow_constants)};
+            depth.cb1.context=depth.cb4.context=188;
         }
         EngineUpdate u{};
-        u.identity=stamp;u.witness=life.witness;u.passes=&pass;u.count=1;
+        u.identity=stamp;u.passes=group;u.count=passes;
+        Input object=pair?Input{shadow_object.Get(),120,step,0,sizeof(shadow_constants)}
+                         :Input{obj.Get(),20,step,0,sizeof(cb0)};
         u.live={primary,{v.Get(),10,1,0,model.vertices*36},{m.Get(),12,1,0,model.vertices*16},
-            {obj.Get(),20,step,0,sizeof(cb0)},{scales.Get(),21,1,0,sizeof(cb1)},
-            step,step,step,step,true,true,true,step};
+            object,{scales.Get(),21,1,0,sizeof(cb1)},frame,step,ordinal,ordinal,true,true,true,step};
         u.qualified=u.live;
         u.guides.stamp=r.expected_group;u.guides.count=1;u.guides.capsules=capsule;u.guides.reset=step==1;
         u.guides.complete_colliders=u.guides.all_passes_verified=u.guides.empty_compute_slots=true;
+        if(!life.session){
+            EngineSetup setup{life.profile,stamp,primary,fields,11,passes,1,group};
+            life.session=api->create(&setup);NEED(life.session);
+        }
+        if(pair && step==1){
+            // A distinct earlier closed census attests a genuinely inverted
+            // reservation. Its witness, commands and draws all agree. Only
+            // the engine's execution-order gate should reject this request.
+            auto reversed=scene;
+            auto subject=actor;
+            ThpWitnessDraw obs[]={observations[0],observations[1]};
+            ThpRenderPass plan[]={commands[0],commands[1]};
+            EnginePass bad_group[]={group[0],group[1]};
+            auto invalid=u;
+            reversed.sample.frame=reversed.client_sample.frame=subject.sample.frame=subject.stamp.frame=1;
+            invalid.identity.frame=invalid.guides.stamp.frame=invalid.live.frame=invalid.qualified.frame=1;
+            invalid.passes=bad_group;
+            for(u32 i=0;i<2;++i){
+                obs[i].sample.frame=1;
+                obs[i].pass.execution=plan[i].execution=bad_group[i].execution=2-i;
+                bad_group[i].state.expected_group.frame=1;
+            }
+            subject.commands=one(plan);
+            reversed.actors=one(subject);reversed.draws=one(obs);
+            NEED(api->prepare_witness(&reversed,&life.witness)==1 && life.witness);
+            invalid.witness=life.witness;
+            NEED(!api->begin(life.session,&invalid));
+            NEED(!api->issue(life.session,bad_group,life.witness));
+            api->drop_witness(life.witness);life.witness=nullptr;
+        }
+        ThpRenderWitness *bad=nullptr;
+        ++planned.ordinal;NEED(!api->prepare_witness(&scene,&bad) && !bad);--planned.ordinal;
+        NEED(api->prepare_witness(&scene,&life.witness)==1 && life.witness);
+        u.witness=life.witness;
         auto invalid=u;invalid.witness=nullptr;NEED(!api->begin(life.session,&invalid));
         invalid=u;++invalid.identity.actor;NEED(!api->begin(life.session,&invalid));
+        if(pair){
+            invalid=u;invalid.count=1;NEED(!api->begin(life.session,&invalid));
+            EnginePass swapped[]={group[0],group[1]};
+            std::swap(swapped[0].execution,swapped[1].execution);
+            invalid=u;invalid.passes=swapped;NEED(!api->begin(life.session,&invalid));
+        }
         NEED(api->begin(life.session,&u)==1);
         NEED(!api->begin(life.session,&u));
-        clear_targets();c->Begin(stats.Get());
-        auto stale=pass;++stale.state.pose_token;
-        NEED(!api->issue(life.session,&stale,life.witness));
-        NEED(!api->issue(life.session,&pass,nullptr));
-        NEED(api->issue(life.session,&pass,life.witness)==1);
-        NEED(!api->issue(life.session,&pass,life.witness));
+        if(!pair){clear_targets();c->Begin(stats.Get());}
+        ComPtr<ID3D11CommandList> lists[2];
+        for(u32 recorded=0;recorded<passes;++recorded){
+            const u32 i=visibleFirst?1-recorded:recorded;
+            const auto &live=group[i];
+            auto stale=live;++stale.state.pose_token;
+            NEED(!api->issue(life.session,&stale,life.witness));
+            stale=live;++stale.execution;NEED(!api->issue(life.session,&stale,life.witness));
+            NEED(!api->issue(life.session,&live,nullptr));
+            NEED(api->issue(life.session,&live,life.witness)==1);
+            NEED(!api->issue(life.session,&live,life.witness));
+            if(pair)DXSC(live.state.context->FinishCommandList(FALSE,&lists[i]));
+        }
+        if(pair){
+            NEED(lists[0] && lists[1] && lists[0].Get()!=lists[1].Get() && group[0].execution<pass.execution);
+            c->Begin(shadow_stats.Get());
+            c->ExecuteCommandList(lists[0].Get(),TRUE);
+            c->End(shadow_stats.Get());
+            c->Begin(stats.Get());
+            c->ExecuteCommandList(lists[1].Get(),TRUE);
+        }
         c->End(stats.Get());
         Float3 actual{};NEED(read_corner(c.Get(),targets,is_tip,actual));
-        D3D11_QUERY_DATA_PIPELINE_STATISTICS count{};
+        D3D11_QUERY_DATA_PIPELINE_STATISTICS count{},depth_count{};
         NEED(c->GetData(stats.Get(),&count,sizeof(count),0)==S_OK);
         NEED(count.IAPrimitives==model.triangles && count.GSInvocations==model.triangles &&
              count.GSPrimitives==model.triangles);
+        if(pair){
+            NEED(c->GetData(shadow_stats.Get(),&depth_count,sizeof(depth_count),0)==S_OK);
+            NEED(depth_count.IAPrimitives==model.triangles && depth_count.GSInvocations==model.triangles &&
+                 depth_count.GSPrimitives==model.triangles && depth_count.PSInvocations>0);
+            std::printf("ENGINE_PAIR_STEP tick=%u recorded=%u first=931 second=992 shadow_IA=%llu shadow_GS=%llu visible_IA=%llu visible_GS=%llu\n",
+                step,visibleFirst?992u:931u,depth_count.IAPrimitives,depth_count.GSPrimitives,count.IAPrimitives,count.GSPrimitives);
+        }
         const float offset=distance(actual,native);
         if(step==1)NEED(offset<1.e-6f);
         else if(is_tip)tip_motion=std::max(tip_motion,offset);
@@ -376,10 +520,22 @@ extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v
         api->drop_witness(life.witness);life.witness=nullptr;
     }
     NEED(tip_motion>1.e-5f && root_motion<1.e-5f && tip_motion>5*root_motion);
+    if(pair)std::printf("ENGINE_PAIR vertices=%u triangles=%u ticks=4 producer=931 consumer=992 lists=8 reversed_rejected=1 tip=%.9g root=%.9g native_error=%.9g PASS\n",
+        model.vertices,model.triangles,tip_motion,root_motion,reference_error);
     std::printf("ENGINE_SCENE vertices=%u triangles=%u ticks=4 tip=%.9g root=%.9g native_error=%.9g PASS\n",
         model.vertices,model.triangles,tip_motion,root_motion,reference_error);
-    // Keep this DLL's CRT line boundaries intact across the Rust caller.
     NEED(std::fflush(stdout)==0);
     c->ClearState();
     return 0;
 }catch(...){return -1;}
+
+extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v1* input,
+    const float* xyz,const void* vs992,size_t bytes,const char* digest){
+    return run_scene(api,input,xyz,vs992,bytes,digest,nullptr,0,nullptr,false);
+}
+
+extern "C" __declspec(dllexport) int check_pair(const ts4hp::EngineApi* api,const thp_profile_input_v1* input,
+    const float* xyz,const void* vs992,size_t bytes,const char* digest,
+    const void* vs931,size_t shadow_bytes,const char *shadow_digest){
+    return run_scene(api,input,xyz,vs992,bytes,digest,vs931,shadow_bytes,shadow_digest,true);
+}

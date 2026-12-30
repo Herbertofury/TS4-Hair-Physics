@@ -24,6 +24,20 @@ class Parts(unittest.TestCase):
         for a, b in [('a'*64, 'c'*64), ('b'*64, 'f'*64), ('3'*64, '7'*64), ('digest=22', 'digest=21')]:
             self.assertFalse(summarize(rows[:4] + [s.replace(a,b) for s in rows[4:]])['unique_two_pass_groups'])
 
+    def test_shadow_executes_before_visible_despite_recording_order(self):
+        a = sample(1, 992)
+        b = [s.replace('batch=3 exec=123', 'batch=4 exec=122') for s in sample(2, 931)]
+        for rows in (a+b, b+a):
+            report = summarize(rows)
+            pair, = report['unique_two_pass_groups']
+            self.assertEqual(pair['first_recorded_stage'], 992)
+            self.assertEqual(pair['first_stage'], 931)
+            self.assertEqual(pair['execution_order'], [2, 1])
+            self.assertEqual(report['counts']['shadow_first'], 1)
+            self.assertFalse(report['owner_verified'])
+        wrong = [s.replace('batch=4', 'batch=3') for s in b]
+        self.assertFalse(summarize(a+wrong)['unique_two_pass_groups'])
+
     def test_reject_stale(self):
         rows = sample(1, 992)
         for i, k, v in [(0,'current=0','current=1'), (1,'exec=123','exec=9'), (2,'rc=0','rc=1')]:

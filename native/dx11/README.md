@@ -28,8 +28,13 @@ client roster, sampled actor positions, joint rows, commands, shader
 and constant-buffer evidence through the interface in
 [engine_api.hpp](engine_api.hpp). Stage and resource revisions are checked
 before dispatch. The producer reserves execution order and keeps resources
-and the witness valid through the last pass. The primary VS933 or VS992
-must precede its consumers. The current witness excludes VS658.
+and the witness valid through the last pass. The primary must execute before its consumers.
+VS933 and VS992 can produce motion directly. The VS931 shadow pass can
+also produce motion for a matched VS992 consumer when the complete
+index, base and morph streams, world transform and active joints agree.
+This pair requires both command reservations before simulation starts.
+Order is determined by list execution, even if the consumer is recorded
+first. Other shadow producers and VS658 remain unqualified.
 
 The return codes for issuing a draw are 0 for untouched, 1 for submitted
 and 2 for submitted with a restoration error. Only 0 permits the original
@@ -42,7 +47,7 @@ scene verification allocate worker memory. Never run them in a draw callback.
 The game-side observation path still lacks an independent current actor and
 command producer. Historical copies and script outfit observations cannot
 supply that evidence. The detached package test loads the actual pinned DLL,
-uses the installed VS992 in memory and compares measured root and tip pixels
+uses the installed VS992 and optional VS931 in memory and compares measured root and tip pixels
 with a control on the D3D11 software device. It uses a synthetic actor and
 camera, tagged fixture UVs, and a separated capsule. It cannot qualify game
 ownership, visuals or gameplay timing.

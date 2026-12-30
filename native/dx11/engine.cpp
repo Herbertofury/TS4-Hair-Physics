@@ -123,7 +123,7 @@ void *create(const EngineSetup *request) noexcept try {
     gpu::ComPtr<ID3D11Device> device;
     key.context->GetDevice(&device);
     if(!device)return nullptr;
-    u32 mask=0;bool found=false;
+    u32 mask=0,companion=0;bool found=false;
     for(u32 i=0;i<s->count;++i){
         auto &slot=s->slots[i];
         auto &r=request->passes[i].state;
@@ -142,7 +142,11 @@ void *create(const EngineSetup *request) noexcept try {
         for(u32 j=0;j<i;++j)if(s->slots[j].mesh.pass_generation==m.pass_generation)return nullptr;
         if(r.context==key.context && r.context_generation==key.context_generation && m.vs==key.vs &&
            m.layout==key.layout && m.shader_generation==key.stage_generation && m.vs_hash==key.hash &&
-           m.vs_bytes==key.bytes && (stage==933 || stage==992))found=true;
+           m.vs_bytes==key.bytes){
+            if(stage==931 && a.stage_mask==72 && s->count==2)companion=992;
+            else if(stage!=933 && stage!=992)return nullptr;
+            found=true;
+        }
         slot.context=r.context;slot.context_generation=r.context_generation;slot.mesh=m;
         slot.lane=std::make_unique<dx11::Lane>(r.context,r.context_generation);
         slot.stream=std::make_unique<dx11::Stream>(*slot.lane);
@@ -159,7 +163,7 @@ void *create(const EngineSetup *request) noexcept try {
     }
     gpu::GuideMesh guides{model.vertices,model.triangles,model.nodes,model.chains,model.indices,
                           model.node_vertex,model.guide4,model.binding4,model.links};
-    if(!s->decoder.prepare(key,request->layout,request->elements,skin.data(),model.vertices,roots.data(),model.chains) ||
+    if(!s->decoder.prepare(key,request->layout,request->elements,skin.data(),model.vertices,roots.data(),model.chains,companion) ||
        !s->motion.prepare(key.context,key.owner,key.topology,key.palette,mask,guides,request->capsule_capacity))return nullptr;
     return s.release();
 }catch(...){return nullptr;}
@@ -211,8 +215,8 @@ bool Session::advance(const EngineUpdate &u) noexcept {
     }
     if(!first_execution || mask!=s.stage_mask)return false;
     // The command producer must reserve execution order before recording.
-    // A shadow pass already scheduled ahead of the producing list cannot
-    // safely use the new output, even if pose and asset signatures match.
+    // Only the first execution can produce motion. This can differ from
+    // recording order on the two native deferred contexts.
     for(u32 i=0;i<count;++i){
         const auto &p=u.passes[i];
         if(p.execution<first_execution ||

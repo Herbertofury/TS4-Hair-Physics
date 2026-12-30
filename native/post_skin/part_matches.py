@@ -71,7 +71,19 @@ def summarize(lines):
         if len(group) != 2 or not stages & {900, 931} or not stages & {902, 933, 967, 992}:
             continue
         a, b = group
+        # Ordinal only resolves draws within one batch. Never break a tie by log arrival.
+        same_list = history[a]['batch'] == history[b]['batch']
+        same_exec = history[a]['exec'] == history[b]['exec']
+        if same_list != same_exec:
+            totals['inconsistent_execution_pair'] += 1
+            continue
+        ordered = sorted(group, key=lambda i: (int(history[i]['exec']), i))
+        first = int(history[ordered[0]]['vs'])
+        totals['shadow_first' if first in {900, 931} else 'visible_first'] += 1
         pairs.append(dict(ordinals=group, indices=int(history[a]['count']), stages=sorted(stages),
+                          execution_order=ordered, first_stage=first,
+                          first_recorded_stage=int(history[min(group)]['vs']),
+                          separate_lists=not same_list,
                           bucket_gap=abs(int(parts[a]['bucket'])-int(parts[b]['bucket']))))
     return dict(historical=True, owner_verified=False, submitted=len(history), parts=len(parts),
                 worlds=len({p['world'] for p in parts.values()}), counts=dict(totals),

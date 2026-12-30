@@ -27,11 +27,12 @@ LAYOUT = re.compile(
 PROOF = re.compile(
     r"THP_PROFILE_CASE ordinal=(\d+) route=engine_v1 ib_width=(\d+) checks=(\d+) stale=2 released=1")
 FIELDS = ("ordinal", "vertices", "triangles", "nodes", "chains", "max_nodes")
+SHADOW_SHA = "730aa2d7b0ae6ce5e3f35c412f79b216606fd0024112a3bbf521584fe08025d4"
 VS_SHA = "06a508314174ad6051889e3150172df250c2b874d257bba0fe0737d7992e85e0"
 PRECOMP_SHA = "62ffab0f85c3af8ace5a375c968216d1ada2b1c9c2d18f32aa4b25d250a0b101"
 
 
-def parse(stdout, pins, pairs, scene):
+def parse(stdout, pins, pairs, scene, shadow_first=False):
     lines = stdout.decode("utf-8", "strict").splitlines()
     headers = [line for line in lines if line.startswith("THP_GPU_PACKAGE ")]
     ea.require(headers == ["THP_GPU_PACKAGE revision={REVISION} manifest={MANIFEST} dll={DLL}".format(**pins)],
@@ -49,6 +50,11 @@ def parse(stdout, pins, pairs, scene):
     summaries = [line for line in lines if line.startswith("ENGINE_SCENE ")]
     ea.require(len(measured) == 4 * len(expected) and len(summaries) == len(expected),
                "Incomplete scene measurement")
+    paired = [line for line in lines if line.startswith("ENGINE_PAIR_STEP ")]
+    pair_results = [line for line in lines if line.startswith("ENGINE_PAIR ")]
+    ea.require(len(paired) == (len(measured) if shadow_first else 0)
+               and len(pair_results) == (len(summaries) if shadow_first else 0),
+               "Incomplete or unexpected paired stage evidence")
     rows = []
     for ordinal, (layout, proof, pair) in enumerate(zip(layouts, proofs, pairs)):
         row = dict(zip(FIELDS, map(int, layout.groups())))
@@ -88,6 +94,19 @@ def parse(stdout, pins, pairs, scene):
                        and (float(m[3]), float(m[4]), float(m[5])) ==
                        (peak, root, max(t["reference_error_m"] for t in ticks)),
                        "Scene summary does not agree with draw readbacks")
+            if shadow_first:
+                for t, command in zip(ticks, paired[4*ordinal:4*ordinal+4]):
+                    tri = t["triangles"]
+                    t["first_recorded"] = 931 if t["tick"] == 1 else 992
+                    ea.require(command == f"ENGINE_PAIR_STEP tick={t['tick']} recorded={t['first_recorded']} first=931 second=992 "
+                               f"shadow_IA={tri} shadow_GS={tri} visible_IA={tri} visible_GS={tri}",
+                               "Unexpected stage order or geometry count")
+                summary = summaries[ordinal].replace("ENGINE_SCENE ", "ENGINE_PAIR ").replace(
+                    "ticks=4 ", "ticks=4 producer=931 consumer=992 lists=8 reversed_rejected=1 ")
+                ea.require(pair_results[ordinal] == summary, "Paired stage results disagree")
+                row.update(stages=[931, 992], command_lists=8, reversed_order_rejected=True)
+            else:
+                row.update(stages=[992])
             row.update(scene_ib_width=2, measured_steps=ticks, peak_tip_m=peak, root_delta_m=root)
         rows.append(row)
     return rows
@@ -111,7 +130,7 @@ def fixtures(game):
     return b"".join(common + sources), pairs, baseline, custom
 
 
-def scene_stage(locks, game, pin):
+def scene_stage(locks, game, pin, shadow_first):
     stage = ea.PROJECT / "generated/guide-warp/Release/guide_stage.exe"
     precomp = game / "Game/Bin/res/Shaders_DX11.precomp"
     for path, expected in ((stage, pin), (precomp, PRECOMP_SHA)):
@@ -120,9 +139,14 @@ def scene_stage(locks, game, pin):
         ea.require(path.is_file() and re.fullmatch(r"[0-9a-f]{64}", expected)
                    and source_pin(path).hex() == expected, "Scene input pin mismatch")
     ea.require(stage.lstat().st_nlink == 1, "Unexpected reader link")
-    result = subprocess.run([str(stage), str(precomp)], capture_output=True, timeout=90)
-    ea.require(result.returncode == 0 and len(result.stdout) == 4024
-               and sha(result.stdout) == VS_SHA, "Unexpected scene reader result")
+    args = [str(stage), str(precomp)]
+    if shadow_first:
+        args.append("--shadow-first")
+    result = subprocess.run(args, capture_output=True, timeout=90)
+    ea.require(result.returncode == 0 and len(result.stdout) == (5780 if shadow_first else 4024)
+               and sha(result.stdout[:4024]) == VS_SHA and
+               (not shadow_first or sha(result.stdout[4024:]) == SHADOW_SHA),
+               "Unexpected scene reader result")
     return result.stdout
 
 
@@ -148,7 +172,8 @@ def execute(args, locks):
                    and args.out.suffix == ".json" and not args.out.exists(),
                    "Expected a new private evidence JSON path")
     scene = args.scene_reader_sha256 is not None
-    prefix = scene_stage(locks, game, args.scene_reader_sha256.lower()) if scene else b""
+    ea.require(scene or not args.shadow_first, "Paired stages require a pinned scene reader")
+    prefix = scene_stage(locks, game, args.scene_reader_sha256.lower(), args.shadow_first) if scene else b""
     stream, pairs, baseline, custom = fixtures(game)
     custom_catalog = cc_catalog.build(baseline["game_sha256"], pairs[7:]) if scene else b""
     if scene:
@@ -167,20 +192,22 @@ def execute(args, locks):
         "rust/src/witness_bridge.rs", "rust/src/render_witness.rs", "native/dx11/engine.cpp"])
     before = {p.name: source_pin(p).hex() for p in sources}
     env = {k: v for k, v in os.environ.items()
-           if not k.upper().startswith("THP_GUIDE_PACKAGE_") and k.upper() != "THP_GUIDE_SCENE"}
+           if not k.upper().startswith("THP_GUIDE_PACKAGE_") and k.upper() not in ("THP_GUIDE_SCENE", "THP_GUIDE_SHADOW_FIRST")}
     env.update({"THP_GUIDE_PACKAGE_" + k: v for k, v in pins.items()})
     env.update(THP_GUIDE_WARP=str(helper), THP_GUIDE_WARP_SHA256=helper_pin,
                THP_GUIDE_STREAM_SHA256=sha(stream), THP_EA_CATALOG=str(ea.CATALOG),
                THP_PROFILE_CATALOG_SHA256=baseline["catalog_sha256"])
     if scene:
         env["THP_GUIDE_SCENE"] = "1"
+        if args.shadow_first:
+            env["THP_GUIDE_SHADOW_FIRST"] = "1"
         env["THP_CC_CATALOG_SHA256"] = sha(custom_catalog)
     run = subprocess.run(["cargo", "test", "--manifest-path", "rust/Cargo.toml", "--locked", "--release",
                           "--lib", "--", "--exact", TEST, "--ignored", "--nocapture"],
                          cwd=root, env=env, input=stream, stdout=subprocess.PIPE)
     sys.stdout.buffer.write(run.stdout)
     ea.require(run.returncode == 0, "Packaged profile API test failed")
-    rows = parse(run.stdout, pins, pairs, scene)
+    rows = parse(run.stdout, pins, pairs, scene, args.shadow_first)
     ea.require(gpu.verify_library(helper, helper_pin) == identity, "Test helper changed")
     ea.require(gpu.verify_bundle(folder, pins["MANIFEST"], pins["GAME"]) == (pins, original),
                "Package changed during validation")
@@ -192,6 +219,7 @@ def execute(args, locks):
             scene_verified=scene, renderer="D3D11 WARP",
             actor_source="controlled neutral fixture", live_owner_verified=False,
             scene_reader_sha256=args.scene_reader_sha256,
+            vs931_sha256=SHADOW_SHA if args.shadow_first else None,
             vs992_sha256=VS_SHA if scene else None, precomp_sha256=PRECOMP_SHA if scene else None,
             raw_assets_retained=False, fixture_stream_sha256=sha(stream),
             submitted_streams="source-derived neutral test buffers with remapped joints",
@@ -211,6 +239,7 @@ def main():
     cli.add_argument("--manifest-sha256", required=True)
     cli.add_argument("--scene-reader-sha256", help="Enable twelve additional VS992 scene cases")
     cli.add_argument("--out", type=Path)
+    cli.add_argument("--shadow-first", action="store_true", help="Exercise VS931 before VS992")
     args = cli.parse_args()
     with ExitStack() as locks:
         execute(args, locks)
