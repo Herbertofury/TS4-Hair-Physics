@@ -746,7 +746,7 @@ mod tests {
             hex(hash(&stream).unwrap()),
             env::var("THP_GUIDE_STREAM_SHA256").unwrap()
         );
-        crate::gpu_stream_test::with_packaged_profiles(
+        super::super::gpu_stream_test::with_packaged_profiles(
             |[prepare, view, release], [image, getter, scene_fn]| {
                 let scene = if env::var("THP_GUIDE_SCENE").as_deref() == Ok("1") {
                     assert!(!scene_fn.is_null() && !image.is_null() && !getter.is_null());

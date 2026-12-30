@@ -378,6 +378,8 @@ extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v
     NEED(tip_motion>1.e-5f && root_motion<1.e-5f && tip_motion>5*root_motion);
     std::printf("ENGINE_SCENE vertices=%u triangles=%u ticks=4 tip=%.9g root=%.9g native_error=%.9g PASS\n",
         model.vertices,model.triangles,tip_motion,root_motion,reference_error);
+    // Keep this DLL's CRT line boundaries intact across the Rust caller.
+    NEED(std::fflush(stdout)==0);
     c->ClearState();
     return 0;
 }catch(...){return -1;}
