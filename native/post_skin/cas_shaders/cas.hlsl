@@ -50,10 +50,30 @@ cbuffer QualifiedInverse : register(b3) { row_major float4x4 worldToObject; };
 #endif
 Buffer<uint> corners : register(t0);
 Buffer<float4> deltas : register(t1);
+#ifdef THP_GPU_PACKET
+Buffer<uint> groupStatus : register(t2);
+cbuffer CurrentGroup : register(b6){uint4 expected[5];};
+bool groupAccepted(){
+    if(groupStatus[0]!=0 || !any(expected[0].xy) || !any(expected[0].zw) ||
+        !any(expected[4].xy) || expected[4].z==0)return false;
+    [unroll]for(uint i=0;i<20;++i)
+        if(groupStatus[i+1]!=expected[i/4][i%4])return false;
+    const uint stageBit=VS_REF==658?1:VS_REF==900?2:VS_REF==902?4:
+        VS_REF==931?8:VS_REF==933?16:VS_REF==967?32:64;
+    return (expected[4].w&stageBit)!=0;
+}
+#endif
 
 [maxvertexcount(3)]
 void main(triangle Vertex src[3], uint primitive : SV_PrimitiveID,
           inout TriangleStream<Vertex> result) {
+#ifdef THP_GPU_PACKET
+    if(!groupAccepted()){
+        [unroll]for(uint j=0;j<3;++j)result.Append(src[j]);
+        result.RestartStrip();
+        return;
+    }
+#endif
     [unroll] for (uint i=0;i<3;++i) {
         Vertex v = src[i];
         uint start = 3 * corners[3 * primitive + i];

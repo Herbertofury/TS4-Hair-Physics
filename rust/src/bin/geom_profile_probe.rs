@@ -50,7 +50,10 @@ fn associations() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+#[path="geom_profile_probe/style.rs"]
+mod style;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().skip(1).collect::<Vec<_>>() == ["--style-fixture-stdin"] { return style::run(); }
     if std::env::args().skip(1).collect::<Vec<_>>() == ["--association-fixture-stdin"] { return associations(); }
     if std::env::args().skip(1).collect::<Vec<_>>() != ["--historical-verified-fixture-stdin"] { return Err("requires authenticated historical fixture input".into()); }
     let mut input=io::stdin().lock(); let mut out=BufWriter::new(io::stdout().lock());

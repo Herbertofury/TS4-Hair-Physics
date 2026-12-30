@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.24)
+project(thp_current_pose LANGUAGES CXX)
+set(THP_FXC "" CACHE FILEPATH "Microsoft SDK FXC")
+foreach(stage IN ITEMS skin seal validate publish)
+  set(source "${CMAKE_CURRENT_SOURCE_DIR}/../current_pose.hlsl")
+  if(stage MATCHES "validate|publish")
+    set(source "${CMAKE_CURRENT_SOURCE_DIR}/../current_pose.correction.hlsl")
+  endif()
+  set(out "${CMAKE_CURRENT_BINARY_DIR}/current_${stage}_bytecode.hpp")
+  add_custom_command(OUTPUT "${out}"
+    COMMAND "${THP_FXC}" /nologo /T cs_5_0 /E ${stage} /WX /Ges /Vn current_${stage} /Fh "${out}" "${source}"
+    DEPENDS "${source}" VERBATIM)
+  list(APPEND generated "${out}")
+endforeach()
+add_library(current_pose STATIC ../current_pose.cpp ${generated})
+set(cas "${CMAKE_CURRENT_SOURCE_DIR}/../../post_skin/cas_shaders/cas.hlsl")
+foreach(stage IN ITEMS 658 900 902 931 933 967 992)
+  set(file "${CMAKE_CURRENT_BINARY_DIR}/guarded_${stage}.cso")
+  add_custom_command(OUTPUT "${file}"
+    COMMAND "${THP_FXC}" /nologo /T gs_5_0 /E main /WX /Ges /DVS_REF=${stage}
+      /DTHP_GPU_PACKET=1 /Fo "${file}" "${cas}"
+    DEPENDS "${cas}" VERBATIM)
+  list(APPEND guarded "${file}")
+endforeach()
+add_custom_target(guarded_cas ALL DEPENDS ${guarded})
+target_include_directories(current_pose PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_features(current_pose PUBLIC cxx_std_17)
+target_compile_options(current_pose PRIVATE /W4 /WX /permissive- /EHsc)
+target_compile_definitions(current_pose PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+if(PROJECT_IS_TOP_LEVEL)
+  set(consumer "${CMAKE_CURRENT_BINARY_DIR}/consumer.hpp")
+  add_custom_command(OUTPUT "${consumer}"
+    COMMAND "${THP_FXC}" /nologo /T cs_5_0 /E main /WX /Ges /Vn consume_pose /Fh "${consumer}" "${CMAKE_CURRENT_SOURCE_DIR}/consumer.hlsl"
+    DEPENDS consumer.hlsl ../current_pose.hlsl VERBATIM)
+  add_library(cas_warp SHARED tests.cpp residual.cpp "${consumer}")
+  add_dependencies(cas_warp guarded_cas)
+  target_include_directories(cas_warp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_compile_options(cas_warp PRIVATE /W4 /WX /permissive- /EHsc)
+  target_link_libraries(cas_warp PRIVATE current_pose d3d11 d3dcompiler)
+endif()

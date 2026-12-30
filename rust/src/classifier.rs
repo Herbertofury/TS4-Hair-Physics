@@ -75,6 +75,7 @@ pub enum Reason {
     ShortComponent,
     AmbiguousComponent,
     Mobile,
+    TiedMobile,
 }
 
 impl Reason {
@@ -90,6 +91,7 @@ impl Reason {
             Self::ShortComponent => "short_component",
             Self::AmbiguousComponent => "ambiguous_component",
             Self::Mobile => "mobile",
+            Self::TiedMobile => "tie_connected_motion",
         }
     }
 }

@@ -87,7 +87,7 @@ impl Default for Config {
 /// Geometry/rig classification must verify a style before selecting it here.
 /// Unknown or fully rigid styles retain original native rendering instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SolverStyle { ShortAnchored, Loose, LongDrape, Coherent, Curly, AlphaCard }
+pub enum SolverStyle { ShortAnchored, Loose, LongDrape, Coherent, Curly, AlphaCard, Ponytail }
 
 /// Opt-in independent CPU style policy. The old Config and C ABI stay literal.
 /// Twist is a signed *centerline* dihedral, not independent rod/material twist;
@@ -112,6 +112,7 @@ impl StylePhysics {
             SolverStyle::Loose => (1.0,1.25,0.90,4.0e-3,8.0e-4,1.0,0.28,0.16),
             SolverStyle::LongDrape => (0.75,1.15,1.20,1.5e-3,5.0e-4,0.85,0.34,0.20),
             SolverStyle::Coherent => (0.35,0.30,1.30,1.0e-5,2.0e-6,0.80,0.40,0.24),
+            SolverStyle::Ponytail => (0.42,0.68,0.84,2.8e-4,4.0e-5,0.82,0.36,0.20),
             SolverStyle::Curly => (0.55,0.40,1.25,4.0e-5,8.0e-6,0.90,0.36,0.21),
             SolverStyle::AlphaCard => (0.55,0.50,1.15,7.0e-5,1.5e-5,0.95,0.30,0.18),
         };
@@ -259,7 +260,7 @@ fn distance(x: &mut [Vec3], a: usize, b: usize, target: f32,
     if wb!=0.0 {x[b]-=direction*(wb*dl);}
     bounded(x[a]) && bounded(x[b]) && lambda.is_finite()
 }
-// Four-node signed dihedral. Analytic gradients of atan2(t·(n0×n1),n0·n1)
+// Four-node signed dihedral. Analytic gradients of atan2(dot(t,cross(n0,n1)),dot(n0,n1))
 // are translation/rotation invariant and do not require material frames or
 // finite-difference work. Near-collinear normals are indeterminate: use the
 // separate three-segment rest chord and existing stretch/bend, never invent a
@@ -284,12 +285,31 @@ fn wrap_angle(v:f32)->f32 {
     let pi=std::f32::consts::PI;let tau=std::f32::consts::TAU;
     if v>pi {v-tau}else if v< -pi {v+tau}else{v}
 }
-fn torsion(x:&mut[Vec3],i:usize,target:f32,compliance:f32,h:f32,lambda:&mut f32,inverse_mass:f32)->bool {
+fn torsion(x:&mut[Vec3],i:usize,target:f32,compliance:f32,h:f32,lambda:&mut f32,inverse_mass:f32, adaptive:bool)->bool {
     let Some((phi,g))=torsion_data([x[i],x[i+1],x[i+2],x[i+3]]) else {return true;};
     let alpha=compliance/(h*h);
     let mut w=0.0;for j in 0..4 {if i+j!=0 {w+=inverse_mass*g[j].dot(g[j]);}}
     if !w.is_finite()||w<=EPS {return false;}
-    let dl=(-wrap_angle(phi-target)-alpha*(*lambda))/(w+alpha);
+    let mut dl=(-wrap_angle(phi-target)-alpha*(*lambda))/(w+alpha);
+    if adaptive {
+        // The signed-angle gradient changes sharply near straight segments.
+        // Limit each nonlinear correction to its local linear neighborhood.
+        // Preserve one common multiplier across all four nodes.
+        let error=wrap_angle(phi-target).abs();
+        if error > 0.12 { dl *= 0.12/error; }
+        let len2=|a:Vec3|a.dot(a);
+        let sa=len2(x[i+1]-x[i]); let sb=len2(x[i+2]-x[i+1]); let sc=len2(x[i+3]-x[i+2]);
+        let span2=[sa,sa.min(sb),sb.min(sc),sc];
+        let unit=dl*inverse_mass;
+        let mut scale2=1.0f32;
+        for j in 0..4 {
+            if i+j==0 {continue}
+            let shift2=g[j].dot(g[j])*(unit*unit);
+            let limit=span2[j]*(0.025*0.025);
+            if shift2>limit {scale2=scale2.min(limit/shift2);}
+        }
+        if scale2<1. {dl*=scale2.sqrt();}
+    }
     if !dl.is_finite(){return false;}
     *lambda+=dl;
     for j in 0..4 {if i+j!=0 {x[i+j]+=g[j]*(inverse_mass*dl);if !bounded(x[i+j]){return false;}}}
@@ -408,13 +428,13 @@ pub fn step_styled_with_projection_and_contact<F,C>(guide:&mut Guide,root:Vec3,i
 fn step_impl<const STYLED:bool,F,C>(guide:&mut Guide,root:Vec3,inertial_accel:Vec3,
     spheres:&[Sphere],cfg:&Config,style:Option<&StylePhysics>,project:Option<F>,contact:Option<C>)->bool where F:FnOnce(&[Vec3],&mut[Vec3])->bool,C:FnOnce(&[Vec3],&mut[Vec3],f32)->bool {
     integrate::<STYLED, _, _, _>(guide, root, inertial_accel, spheres, cfg, style,
-        project, contact, |_, _, predicted, _| predicted)
+        project, contact, |_, _, predicted, _| predicted, None, false)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn integrate<const STYLED: bool, F, C, P>(guide: &mut Guide, root: Vec3, inertial_accel: Vec3,
     spheres: &[Sphere], cfg: &Config, style: Option<&StylePhysics>, project: Option<F>,
-    contact: Option<C>, predict: P) -> bool
+    contact: Option<C>, predict: P, tail: Option<TailSwing>, relative_drag: bool) -> bool
 where F: FnOnce(&[Vec3], &mut [Vec3]) -> bool,
       C: FnOnce(&[Vec3], &mut [Vec3], f32) -> bool,
       P: Fn(usize, Vec3, Vec3, f32) -> Vec3 {
@@ -451,16 +471,29 @@ where F: FnOnce(&[Vec3], &mut [Vec3]) -> bool,
     let mut prior=if guide.previous_dt>0.0 {guide.previous_dt} else {h};
     for sub in 0..substeps {
         let scale=h/prior;
+        // Dampen motion relative to the translating Sim. A uniform boost of
+        // the whole pose cannot exert a persistent sideways force. Use the
+        // last interval so acceleration of the moving tie still causes lag.
+        let carried = if relative_drag { (x[0] - prev[0]) * (scale * (1. - damp)) }
+            else { Vec3::ZERO };
         for i in 1..x.len() {
             let now=x[i];
             let predicted = now + (now - prev[i]) * (damp * scale) + accel * (h * h);
+            let predicted = if relative_drag { predicted + carried } else { predicted };
             x[i] = predict(i, now, predicted, h);
             prev[i]=now;
             if !bounded(x[i]) {return false;}
         }
+        let old_tie_previous = prev[0];
         prev[0]=x[0];
         x[0]=start_root+(root-start_root)*((sub+1) as f32/substeps as f32);
         if sub+1==substeps {x[0]=root;}
+        if let Some(swing) = tail {
+            // At the pin there is no mass, but the exact first segment
+            // integral needs its unconstrained end velocity and body force.
+            let free = prev[0] + (prev[0] - old_tie_previous) * scale + accel * (h * h);
+            if !swing.project(x, prev, &guide.stretch_targets, free) { return false; }
+        }
         guide.stretch_multiplier.fill(0.0);
         guide.bend_multiplier.fill(0.0);
         let styled_contacts=STYLED&&!spheres.is_empty();
@@ -471,7 +504,7 @@ where F: FnOnce(&[Vec3], &mut [Vec3]) -> bool,
                 let Some(p)=style else{return false;};
                 for i in 0..x.len().saturating_sub(3) {
                     if let Some(target)=guide.twist_targets[i] {
-                        if !torsion(x,i,target,p.twist_compliance,h,&mut guide.twist_multiplier[i],inverse_mass){return false;}
+                        if !torsion(x,i,target,p.twist_compliance,h,&mut guide.twist_multiplier[i],inverse_mass,relative_drag){return false;}
                     }
                     let d=guide.rest[i]-guide.rest[i+3];
                     if !distance(x,i,i+3,guide.shape_targets[i],p.shape_compliance,h,&mut guide.shape_multiplier[i],d,inverse_mass){return false;}
@@ -520,6 +553,22 @@ where F: FnOnce(&[Vec3], &mut [Vec3]) -> bool,
         prior=h;
     }
     if let Some(project)=project {
+        // A Gauss-Seidel sweep can leave significant relative stretch in
+        // short links between longer spans on dense cards. Reconstruct from
+        // the pinned end before continuous collision certification. Move the
+        // history by the correction too, avoiding added rebound velocity.
+        if STYLED && relative_drag && cfg.stretch_compliance==0. && spheres.is_empty(){
+            for i in 1..x.len(){
+                let target=guide.stretch_targets[i-1];
+                let segment=x[i]-x[i-1];
+                let current=bounded_norm(segment);
+                if (current-target).abs()<=target*0.02+EPS{continue}
+                if current<=EPS || current>target*2. || current<target*0.5{return false}
+                let corrected=x[i-1]+segment*(target/current);
+                prev[i]+=corrected-x[i];
+                x[i]=corrected;
+            }
+        }
         guide.projection_before.copy_from_slice(x);
         if !project(&guide.position,x) || x[0]!=root || !x.iter().all(|&p|bounded(p)) {return false;}
         // Translate previous positions by the same correction to avoid adding
@@ -545,11 +594,124 @@ where F: FnOnce(&[Vec3], &mut [Vec3]) -> bool,
 use crate::capsule::{project_guide, Capsule, CapsuleScratch, ProjectionConfig, ProjectionReport};
 use crate::contact::{stabilize_capsule_contact, ContactConfig, ContactReport, ContactScratch};
 
+/// Uniform line-density moments, integrated over the original edge lengths.
+/// This keeps timing independent of tessellation. For a straight lock the
+/// compound pendulum length is 2L/3 for any nondegenerate partition.
+#[derive(Clone, Copy)]
+struct DriveGeometry {
+    kind: SolverStyle,
+    length: f32,
+    pendulum: f32,
+    straightness: f32,
+}
+impl DriveGeometry {
+    fn measure(g: &Guide, kind: SolverStyle) -> Self {
+        let mut first = Vec3::ZERO;
+        let mut length = 0.;
+        let mut second = 0.;
+        for (edge, &ds) in g.rest.windows(2).zip(&g.stretch_targets) {
+            let a = edge[0] - g.rest[0];
+            let b = edge[1] - g.rest[0];
+            length += ds;
+            first += (a + b) * (0.5 * ds);
+            second += (a.dot(a) + a.dot(b) + b.dot(b)) * (ds / 3.);
+        }
+        let straightness = (g.rest[g.rest.len()-1] - g.rest[0]).length() / length;
+        // A curled-back strand with its centre at the pivot has no gravity
+        // moment. Bound the elastic response using arc length in that case.
+        let pendulum = (second / first.length().max(f32::MIN_POSITIVE)).min(length);
+        Self { kind, length, pendulum, straightness: straightness.min(1.) }
+    }
+
+    fn tailor(self, mut style: StylePhysics) -> StylePhysics {
+        if matches!(self.kind, SolverStyle::Ponytail | SolverStyle::LongDrape
+            | SolverStyle::ShortAnchored | SolverStyle::Loose | SolverStyle::AlphaCard) {
+            // Less bending compliance near a short cut, and retain more of
+            // the authored shape when the rest curve folds back on itself.
+            let span = (self.length / 0.3).clamp(0.2, 3.);
+            style.bend_scale = (style.bend_scale * span.sqrt()).min(100.);
+            style.shape_compliance = (style.shape_compliance * span
+                * (0.4 + 0.6 * self.straightness)).min(1e4);
+        }
+        style
+    }
+
+    fn swing(self, style: &StylePhysics) -> Option<TailSwing> {
+        if self.kind != SolverStyle::Ponytail { return None; }
+        let coherence = 1. / (1. + 0.12 * style.bend_scale + 0.15 * (1. - self.straightness));
+        Some(TailSwing { coherence })
+    }
+
+    fn response(self, proximal: f32, style: &StylePhysics) -> Option<(f32,f32)> {
+        // Elastic pose attachment and relative damping only. Gravity and
+        // tie acceleration already generate the physical pendulum torque.
+        let frequency = (9.81 / self.pendulum.max(0.003)).sqrt();
+        let p2 = proximal * proximal;
+        let (factor, damping) = match self.kind {
+            SolverStyle::Ponytail => (0.20 + 0.60 * p2, 0.70),
+            SolverStyle::ShortAnchored => (4.8 + 6.0 * p2, 1.95),
+            SolverStyle::LongDrape => (0.92 + 4.8 * p2, 1.45),
+            SolverStyle::Loose => (1.45 + 3.8 * p2, 1.55),
+            // A short card has much less rotational inertia than a long
+            // ribbon. Increase its pose-relative bending frequency and
+            // damp local modes before solving the continuous constraints.
+            SolverStyle::AlphaCard => {
+                let ratio=(0.12/self.length).clamp(0.55,3.);
+                (1.6*ratio + 4.2*p2, 1.75)
+            },
+            _ => return None,
+        };
+        let stiffness = (style.inverse_mass_scale / style.bend_scale.max(0.1)).sqrt();
+        Some(((frequency * factor * stiffness).min(450.), damping))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TailSwing { coherence: f32 }
+
+impl TailSwing {
+    /// Project predicted *relative* displacement onto common swing around
+    /// the moving tie. This is the perpendicular angular momentum mode of
+    /// a slender bundle, leaving residual independent flex and tip motion.
+    /// Apply before XPBD, swept CCD, friction and the final mesh certificate.
+    fn project(self, x: &mut [Vec3], old: &[Vec3], lengths: &[f32], free_tie: Vec3) -> bool {
+        let mut torque = Vec3::ZERO;
+        let mut moment = 0.;
+        let mut r = Vec3::ZERO;
+        let mut u = free_tie - x[0];
+        for (j, &ds) in lengths.iter().enumerate() {
+            let q = old[j+1] - old[0];
+            let v = (x[j+1] - x[0]) - q;
+            torque += (r.cross(2. * u + v) + q.cross(u + 2. * v)) * (ds / 6.);
+            moment += (r.dot(r) + r.dot(q) + q.dot(q)) * (ds / 3.);
+            r = q;
+            u = v;
+        }
+        if !moment.is_finite() || moment <= f32::MIN_POSITIVE { return false; }
+        let rotation = torque / moment;
+        let angle = bounded_norm(rotation);
+        if !angle.is_finite() || angle > std::f32::consts::FRAC_PI_2 { return false; }
+        // Rodrigues keeps a rigid prediction length-preserving. The small
+        // angle expansion avoids normalizing a stationary axis.
+        let (s, c) = if angle < 1e-3 { (1., 0.5) }
+            else { let (sin, cos) = angle.sin_cos(); (sin / angle, (1. - cos)/(angle*angle)) };
+        for j in 1..x.len() {
+            let r = old[j] - old[0];
+            let tangent = rotation.cross(r);
+            let swung = x[0] + r + tangent * s + rotation.cross(tangent) * c;
+            x[j] += (swung - x[j]) * self.coherence;
+            if !bounded(x[j]) { return false; }
+        }
+        true
+    }
+}
+
 /// One guide owned by one qualified pose stream. The adapter supplies roots and
 /// colliders in the same space and verifies generations and mesh contact before
 /// drawing. No retained reference to game memory or frame inputs.
 pub struct DrivenGuide {
     guide: Guide,
+    dynamics: Option<DriveGeometry>,
     last_pose: Vec<Vec3>,
     saved_pose: Vec<Vec3>,
     arc_fraction: Vec<f32>,
@@ -608,6 +770,7 @@ impl DrivenGuide {
         let mut arc_fraction = vec![0.; n];
         Self::parameterize(&guide.stretch_targets, &mut arc_fraction);
         Some(Self {
+            dynamics: None,
             last_pose: guide.position.clone(),
             saved_pose: guide.position.clone(),
             arc_fraction,
@@ -624,6 +787,16 @@ impl DrivenGuide {
     }
 
     pub fn positions(&self) -> &[Vec3] { &self.guide.position }
+
+    /// The first point must be the qualified moving tie for a ponytail,
+    /// or the pinned scalp anchor for an ordinary lock. All lengths are
+    /// in the same metre-normalized space as Config::gravity. No style
+    /// is inferred from the floating-point values of a custom preset.
+    pub fn new_styled(points: Vec<Vec3>, capsule_capacity: usize, kind: SolverStyle) -> Option<Self> {
+        let mut result = Self::new(points, capsule_capacity)?;
+        result.dynamics = Some(DriveGeometry::measure(&result.guide, kind));
+        Some(result)
+    }
 
     /// Read-only integrator history for private exact replay checks.
     pub(crate) fn history(&self) -> (&[Vec3], f32) {
@@ -650,6 +823,9 @@ impl DrivenGuide {
             g.twist_targets[i] = torsion_data([p[0], p[1], p[2], p[3]]).map(|x| x.0);
         }
         Self::parameterize(&g.stretch_targets, &mut self.arc_fraction);
+        if let Some(d) = self.dynamics {
+            self.dynamics = Some(DriveGeometry::measure(g, d.kind));
+        }
         self.last_pose.copy_from_slice(points);
         self.saved_dt = None;
         true
@@ -736,6 +912,9 @@ impl DrivenGuide {
         }
         if previous_root != self.guide.position[0] { return Err(DrivenError::StaleRoot); }
         if capsules.len() > self.swept.len() { return Err(DrivenError::Capacity); }
+        let tailored = self.dynamics.map(|d| d.tailor(*style));
+        let style = tailored.as_ref().unwrap_or(style);
+        let swing = self.dynamics.and_then(|d| d.swing(style));
         self.saved_positions.copy_from_slice(&self.guide.position);
         self.saved_previous.copy_from_slice(&self.guide.previous);
         self.saved_pose.copy_from_slice(&self.last_pose);
@@ -838,14 +1017,17 @@ impl DrivenGuide {
                     // Taper by arc length. Relative damping preserves uniform
                     // co-motion. Enforce shape and contacts after prediction.
                     let proximal = 1. - self.arc_fraction[j];
-                    let omega = (12. + 36. * proximal * proximal)
-                        * (style.inverse_mass_scale / style.bend_scale.max(0.1)).sqrt();
+                    let (omega, damping) = self.dynamics.and_then(|d| d.response(proximal, style))
+                        .unwrap_or_else(|| ((12. + 36. * proximal * proximal)
+                        * (style.inverse_mass_scale / style.bend_scale.max(0.1)).sqrt(), 1.4));
                     let wh = omega * h;
                     let spring = wh * wh;
-                    let drag = 1.4 * wh;
+                    let drag = damping * wh;
                     predicted + ((b - predicted) * spring
                         + ((b - a) - (predicted - now)) * drag) / (1. + spring + drag)
                 },
+                swing,
+                self.dynamics.is_some(),
             );
             if !ok {
                 self.rollback();
@@ -867,6 +1049,135 @@ impl DrivenGuide {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn swinging(kind: SolverStyle, length: f32, hz: usize, sign: f32)
+        -> (Vec<f32>, f32) {
+        // Translate the tie once over 100 ms, then hold the exact same pose.
+        // This is input kinematics only; there is no prescribed hair motion.
+        let pose = |i: usize| {
+            let t = (i as f32 / hz as f32 * 10.).min(1.);
+            let x = sign * 0.01 * t * t * (3. - 2. * t);
+            [0.,0.2,0.4,0.6,0.8,1.].map(|s| Vec3::new(x, 0., -length * s))
+        };
+        let mut g=DrivenGuide::new_styled(pose(0).to_vec(), 0, kind).unwrap();
+        let cfg=Config { dt: 1. / hz as f32, ..Config::default() };
+        let s=StylePhysics::for_kind(kind);
+        let mut lag=vec![0.];
+        let mut stretch=0f32;
+        for tick in 1..=hz*5 {
+            let p = pose(tick);
+            g.step_posed(&pose(tick-1), &p, Vec3::ZERO, &[], &cfg, &s, &ProjectionConfig::default(),
+                |_,_,_,_|true, |_,_,_,_,_,_|true).unwrap();
+            assert_eq!(g.positions()[0],p[0]);
+            lag.push(g.positions()[5].x - p[0].x);
+            for edge in g.positions().windows(2) {
+                let ratio = (edge[1]-edge[0]).length() * 5. / length;
+                stretch = stretch.max((ratio - 1.).abs());
+            }
+        }
+        (lag,stretch)
+    }
+
+    #[test]
+    fn ponytail_signed_swing_and_settling_are_distinct_from_a_braid() {
+        let (tail,stretch)=swinging(SolverStyle::Ponytail,0.4,120,1.);
+        let (mirror,_)=swinging(SolverStyle::Ponytail,0.4,120,-1.);
+        let (braid,_)=swinging(SolverStyle::Coherent,0.4,120,1.);
+        let (short,short_stretch)=swinging(SolverStyle::ShortAnchored,0.045,120,1.);
+        let (flow,_)=swinging(SolverStyle::LongDrape,0.4,120,1.);
+        let peak=|x:&[f32]| x.iter().map(|v|v.abs()).fold(0.,f32::max);
+        eprintln!("100 ms lag: tail {} braid {} short {} flow {}, stretch {stretch} short {short_stretch} rest {}",
+            tail[12],braid[12],short[12],flow[12],peak(&tail[480..]));
+        assert!(tail[12] < -0.005);
+        assert!(tail.iter().zip(mirror).all(|(a,b)|(a+b).abs()<1e-6));
+        assert!(tail[12].abs()>braid[12].abs());
+        assert!(peak(&short)<0.25*peak(&flow));
+        assert!(stretch<0.05 && short_stretch<0.05);
+        assert!(peak(&tail[480..])<0.0005);
+    }
+
+    #[test]
+    fn ponytail_moments_are_independent_of_resampling_and_follow_reset() {
+        let rest = |s: &[f32]| s.iter().map(|&z|Vec3::new(0.,0.,-z)).collect::<Vec<_>>();
+        for knots in [&[0.,0.3][..], &[0.,0.005,0.015,0.14,0.3]] {
+            let mut tail = DrivenGuide::new_styled(rest(knots), 0, SolverStyle::Ponytail).unwrap();
+            assert!((tail.dynamics.unwrap().pendulum - 0.2).abs() < 1e-6);
+            let next: Vec<_> = rest(knots).into_iter().map(|p| p * 2.).collect();
+            assert!(tail.reset(&next));
+            assert!((tail.dynamics.unwrap().pendulum - 0.4).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn ponytail_uniform_translation_creates_no_fictitious_drag() {
+        let delta = Vec3::new(0.00390625,0.,0.);
+        let pose = |i: f32| [0.,0.125,0.25,0.375].map(|z| Vec3::new(0.,0.,-z) + delta * i);
+        let mut tail = DrivenGuide::new_styled(pose(0.).to_vec(),0,SolverStyle::Ponytail).unwrap();
+        let cfg = Config { gravity:0., ..Config::default() };
+        let style = StylePhysics::for_kind(SolverStyle::Ponytail);
+        // A Galilean boost applies to both current and previous positions.
+        tail.guide.previous.copy_from_slice(&pose(-1.));
+        tail.guide.previous_dt = cfg.dt;
+        for i in 0..240 {
+            let current = pose(i as f32+1.);
+            tail.step_posed(&pose(i as f32), &current, Vec3::ZERO, &[], &cfg, &style,
+                &ProjectionConfig::default(), |_,_,_,_|true, |_,_,_,_,_,_|true).unwrap();
+            assert_eq!(tail.positions(), current);
+        }
+    }
+
+    #[test]
+    fn ponytail_contact_is_transactional_and_does_not_rebound_at_rest() {
+        let (base,mut cfg,_,p,mut hand)=driven_fixture();
+        let rest = base.positions();
+        let mut tail = DrivenGuide::new_styled(rest.to_vec(),1,SolverStyle::Ponytail).unwrap();
+        let style=StylePhysics::for_kind(SolverStyle::Ponytail);
+        let pushed=tail.step_posed(rest,rest,Vec3::ZERO,&[hand],&cfg,&style,&p,
+            |_,_,_,_|true, |_,_,_,_,_,_|true).unwrap();
+        assert!(pushed.active_constraints>0 && tail.positions()[2].x>0.0078);
+        assert!(tail.rollback());
+        assert_eq!(tail.positions(),rest);
+        cfg.dt=STEP_DT;
+        hand.current_a.x=-hand.radius;
+        hand.current_b=hand.current_a;
+        hand.previous_a=hand.current_a;
+        hand.previous_b=hand.current_b;
+        for _ in 0..600 {
+            tail.step_posed(rest,rest,Vec3::new(-2.,0.,0.),&[hand],&cfg,&style,&p,
+                |_,_,_,_|true, |_,_,_,_,_,_|true).unwrap();
+            let tip=tail.positions()[2];
+            let gap=(tip-hand.current_a).length()-hand.radius;
+            assert!(gap>=-p.tolerance && gap<0.0003, "resting gap {gap}");
+            let lift=(tip.x-tail.guide.previous[2].x)/cfg.dt;
+            assert!(lift<0.002,"stationary contact rebound {lift}");
+        }
+    }
+
+    #[test]
+    fn ponytail_frequency_follows_measured_length_and_is_rate_stable() {
+        let period=|lag:&[f32]| {
+            let crossings:Vec<_>=lag.windows(2).enumerate()
+                .filter(|(_,w)|w[0]<0.&&w[1]>=0.).map(|(i,_)|i).collect();
+            (crossings[1]-crossings[0]) as f32 / 120.
+        };
+        let (long,_)=swinging(SolverStyle::Ponytail,0.4,120,1.);
+        let (short,_)=swinging(SolverStyle::Ponytail,0.2,120,1.);
+        eprintln!("swing periods .4 m {} s, .2 m {} s",period(&long),period(&short));
+        assert!((1.2..1.7).contains(&(period(&long)/period(&short))));
+        for hz in [30,60,144] {
+            let (lag,stretch)=swinging(SolverStyle::Ponytail,0.4,hz,1.);
+            let mut mse=0.;
+            for (i,tip) in long.iter().enumerate() {
+                let frame=i*hz/120;
+                let fraction=(i*hz%120)as f32 / 120.;
+                let value=lag[frame]+(lag[(frame+1).min(lag.len()-1)]-lag[frame])*fraction;
+                mse+=(tip-value)*(tip-value);
+            }
+            let rms=(mse/long.len() as f32).sqrt();
+            eprintln!("{hz} Hz vs 120 Hz RMS {rms} m, stretch {stretch}");
+            assert!(rms<0.001 && stretch < 0.05);
+        }
+    }
+
 
     fn driven_fixture() -> (DrivenGuide, Config, StylePhysics, ProjectionConfig, Capsule) {
         let g = DrivenGuide::new(vec![Vec3::ZERO, Vec3::new(0., 0., -0.1),

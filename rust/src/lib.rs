@@ -27,3 +27,7 @@ pub mod captured_pose;
 pub mod settings;
 pub mod motion;
 pub mod live_catalog;
+pub mod ownership;
+pub mod tie;
+pub mod strands;
+pub mod seams;

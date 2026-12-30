@@ -116,9 +116,9 @@ impl PosedInstance {
             return Err(FrameError::Layout);
         }
         let mut guides = Vec::with_capacity(layout.chains.len());
-        for (c, &start) in layout.chains.iter().zip(&layout.roots) {
+        for ((c, &start), style) in layout.chains.iter().zip(&layout.roots).zip(&layout.chain_styles) {
             guides.push(
-                DrivenGuide::new(previous[start..start + c.len()].to_vec(), capacity)
+                DrivenGuide::new_styled(previous[start..start + c.len()].to_vec(), capacity, style.solver_kind())
                     .ok_or(FrameError::Layout)?,
             );
         }

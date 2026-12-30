@@ -55,3 +55,43 @@ entitlement, visibility, daily CC and active rig qualification.
 
 Private manifests, logs and recordings stay with the local project. Source
 and diagnostics are development checkpoints only.
+
+## Offline mesh and current-pose checks
+
+The mesh probe uses the supplied rig, head, indices, skin weights and surface
+data. Names are review labels only. A neutral-bind fixture translates the
+head 10 mm over 100 ms and holds for 1.9 seconds, with zero gravity and no
+colliders. The production guide builder and styled solver run 240 updates.
+The reported displacement is relative to the driven rest pose.
+
+| EA control | Peak displacement in mm |
+|---|---:|
+| Tight ponytail | 12.02 |
+| Straight ponytail with bangs | 8.59 |
+| Low ponytail | 11.10 |
+| Pixie | 0.043 |
+| Long straight | 5.86 |
+| Long wavy | 6.06 |
+| Fishtail braid | 2.78 |
+
+The three tails have mobile guides beyond the anchored tie. The four
+controls produced no tie. Five eligible CC samples from eight packages
+include a recolor with shared geometry. Together these EA and CC cases
+covered 36,220 mobile vertices across 522 guides and 125,280 updates
+without a failed step, uncovered mobile vertex or measured root drift.
+Use qa_style_fixtures.py and qa_style_cc.py --controls with the same release
+probe, then run check_style_motion.py with both private JSON receipts.
+
+Follower curves are procedural and use existing surface triangles. They
+do not train a model, create geometry in the game or change a package.
+The CC source masks accepted 586 paths, of which 540 moved. Another
+22,414 paths were discarded. The EA test uses opaque control coverage.
+Neither test certifies live alpha composition, visibility or contact.
+
+The separate current_pose_warp project exercised current buffer ranges on
+a software D3D11 device. Fourteen immediate/deferred shader cases applied
+a guarded displacement. Seven negative controls per case preserved native
+output. The game DLL still lacks a verified current actor to render object
+association. The historical log yielded 16 matching weight records and
+zero current owner authorizations. These tests cannot establish game frame
+pacing, live operation or readiness for deployment.

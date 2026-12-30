@@ -64,6 +64,13 @@ fn validate_skin(s:SkinWeights,palette_len:usize)->bool {
 /// 20-byte state records before its TGI table (External CAS layout). Reading
 /// them never authorizes a particular active state or changes native topology.
 pub fn decode_geom(raw:&[u8], offset:usize, wrapper_verified:bool, limits:&ClassifierConfig)->Result<DecodedGeometry,GeometryError> {
+    decode_channels(raw,offset,wrapper_verified,limits,false).map(|r|r.0)
+}
+type Channels=(DecodedGeometry,Option<Vec<[f32;2]>>);
+fn decode_channels(raw:&[u8], offset:usize, wrapper_verified:bool, limits:&ClassifierConfig,
+                   read_uv:bool)->Result<Channels,GeometryError> {
+    let mut uv=None;
+    let mut seen_uv=false;
     if offset!=0 && (offset!=44 || !wrapper_verified) {return Err(GeometryError::UnqualifiedWrapper);}
     let mut r=Reader{raw,pos:offset};
     if r.take(4)?!=b"GEOM" {return Err(GeometryError::InvalidMagic);}
@@ -85,6 +92,11 @@ pub fn decode_geom(raw:&[u8], offset:usize, wrapper_verified:bool, limits:&Class
         if size==0 {return Err(GeometryError::InvalidLayout);}
         match kind {
             1 => {if subtype!=1||size!=12||pos.replace(stride).is_some(){return Err(GeometryError::InvalidLayout);}},
+            3 if read_uv && !seen_uv => {
+                // First UV channel only. Never silently substitute the second map.
+                seen_uv=true;
+                if subtype==1 && size==8 {uv=Some(stride);}
+            },
             4 => {if subtype!=2||size!=4||ids.replace(stride).is_some(){return Err(GeometryError::InvalidLayout);}},
             5 => {let e=match (subtype,size){(2,4)=>WeightEncoding::NormalizedU8,(1,16)=>WeightEncoding::Float32,_=>return Err(GeometryError::InvalidLayout)};
                 if weights.replace(stride).is_some(){return Err(GeometryError::InvalidLayout);}encoding=Some(e);},
@@ -132,13 +144,30 @@ pub fn decode_geom(raw:&[u8], offset:usize, wrapper_verified:bool, limits:&Class
     }
     if r.pos<raw.len(){let n=r.i32_count()?;r.skip_rows(n,16)?;}
     if r.pos!=raw.len(){return Err(GeometryError::InvalidTail);}
-    Ok(DecodedGeometry{version,shader_hash,merge_group,sort_order,positions,triangles,skin,palette_hashes,weight_encoding:encoding})
+    let texture=uv.and_then(|k|{
+        let mut out=Vec::with_capacity(count);
+        for row in rows.chunks_exact(stride) {
+            let point=f32s::<2>(&row[k..k+8]);
+            if !point.iter().all(|v|v.is_finite()){return None}
+            out.push(point);
+        }
+        Some(out)
+    });
+    Ok((DecodedGeometry{version,shader_hash,merge_group,sort_order,positions,triangles,skin,palette_hashes,weight_encoding:encoding},texture))
 }
 
 /// Resolve a single GEOM chunk directly from the DBPF payload. Reject
 /// ambiguous object counts and truncated or overlapping RCOL extents.
 pub fn decode_geom_resource(raw: &[u8], limits: &ClassifierConfig) -> Result<DecodedGeometry, GeometryError> {
-    if raw.starts_with(b"GEOM") { return decode_geom(raw, 0, false, limits); }
+    decode_geom(resource_chunk(raw)?,0,false,limits)
+}
+/// Retrieve original UV0 with positions and weights in one decode. Unsupported
+/// UV encodings disable strand generation while ordinary hair remains usable.
+pub fn decode_surface(raw:&[u8],limits:&ClassifierConfig)->Result<Channels,GeometryError>{
+    decode_channels(resource_chunk(raw)?,0,false,limits,true)
+}
+fn resource_chunk(raw:&[u8])->Result<&[u8],GeometryError>{
+    if raw.starts_with(b"GEOM") { return Ok(raw); }
     let mut r = Reader { raw, pos: 0 };
     if r.u32()? != 3 { return Err(GeometryError::UnqualifiedWrapper); }
     r.take(8)?;
@@ -148,7 +177,7 @@ pub fn decode_geom_resource(raw: &[u8], limits: &ClassifierConfig) -> Result<Dec
     let start = r.u32()? as usize;
     let size = r.u32()? as usize;
     if start != r.pos || start.checked_add(size) != Some(raw.len()) { return Err(GeometryError::UnqualifiedWrapper); }
-    decode_geom(&raw[start..], 0, false, limits)
+    Ok(&raw[start..])
 }
 
 // Exact nearest-point-on-triangle distance. f64 avoids overflow for finite
@@ -428,7 +457,7 @@ pub fn decode_rig(raw: &[u8]) -> Result<DecodedRig, GeometryError> {
 impl ProfileStyle{
     pub const fn solver_kind(self)->crate::solver::SolverStyle{use crate::solver::SolverStyle as S;match self{
         Self::ShortAnchored=>S::ShortAnchored,Self::Loose=>S::Loose,Self::LongDrape=>S::LongDrape,
-        Self::CoherentPonytail|Self::CoherentBraid=>S::Coherent,Self::Curled=>S::Curly,Self::AlphaCard=>S::AlphaCard}}
+        Self::CoherentPonytail=>S::Ponytail,Self::CoherentBraid=>S::Coherent,Self::Curled=>S::Curly,Self::AlphaCard=>S::AlphaCard}}
     /// Use the same solver-owned style values and contact friction, rather than
     /// creating a second inconsistent physical preset system.
     pub fn parameters(self)->PhysicsParameters{PhysicsParameters{solver:crate::solver::StylePhysics::for_kind(self.solver_kind()),collision_thickness:0.001,restitution:0.0}}
@@ -453,6 +482,15 @@ fn unite(parent:&mut[usize],a:usize,b:usize){let a=find(parent,a);let b=find(par
 /// is not proof of scalp attachment. Missing or ambiguous original metadata
 /// keeps that complete connected component native, not partially deformable.
 pub fn generate_profile(geom:&DecodedGeometry,distances:&[f32],e:ProfileEvidence<'_>,cfg:ClassifierConfig)->GeneratedProfile{
+    let mut result=classify_components(geom,distances,e,cfg);
+    if matches!(result.status,ProfileStatus::Unqualified|ProfileStatus::Invalid){return result}
+    apply_ties(geom,distances,e.authored_style,cfg,&mut result);
+    crate::seams::connect(geom,&mut result,distances,cfg);
+    result
+}
+
+/// First phase keeps the original disconnected charts separate for tie detection.
+pub(crate) fn classify_components(geom:&DecodedGeometry,distances:&[f32],e:ProfileEvidence<'_>,cfg:ClassifierConfig)->GeneratedProfile{
     let n=geom.positions.len();if !e.trusted_casp_hair||!e.exact_rig_binding||!e.exact_scalp_bind_space||matches!(e.regions,RegionEvidence::Unverified){return GeneratedProfile::rejected(ProfileStatus::Unqualified);}
     if n==0||n>cfg.maximum_vertices||geom.triangles.len()>cfg.maximum_triangles||geom.skin.len()!=n||distances.len()!=n||geom.palette_hashes.is_empty()||geom.triangles.is_empty()||!geom.positions.iter().copied().all(finite3)||distances.iter().any(|v|!v.is_finite()||*v<0.0)||geom.triangles.iter().flatten().any(|&i|i as usize>=n)||!geom.skin.iter().all(|&w|validate_skin(w,geom.palette_hashes.len())){return GeneratedProfile::rejected(ProfileStatus::Invalid);}
     let mut rig=HashMap::with_capacity(e.rig_bones.len());for b in e.rig_bones{if rig.insert(b.hash,b.role).is_some(){return GeneratedProfile::rejected(ProfileStatus::Unqualified);}}
@@ -478,14 +516,93 @@ pub fn generate_profile(geom:&DecodedGeometry,distances:&[f32],e:ProfileEvidence
     let reasons:Vec<_>=r.reasons.iter().enumerate().map(|(i,&why)|if blocked[i]{Reason::AmbiguousComponent}else{why}).collect();
     let mut per=Vec::with_capacity(components.len());let mut mobile=0;let mut static_parts=0;
     for part in components.values(){let count=part.iter().filter(|&&i|r.weights[i]>0.0).count();mobile+=count;if count==0{static_parts+=1;}
-        let extent=part.iter().map(|&i|distances[i]).fold(0.0f32,f32::max);
-        // Geometry can distinguish short vs extended drape; ponytail/braid/curl
-        // require positive author/adapter evidence, never a geometry-only guess.
-        let style=if count==0{ProfileStyle::ShortAnchored}else{match e.authored_style{AuthorStyle::Ponytail=>ProfileStyle::CoherentPonytail,AuthorStyle::Braid=>ProfileStyle::CoherentBraid,AuthorStyle::Curl=>ProfileStyle::Curled,AuthorStyle::AlphaCards=>ProfileStyle::AlphaCard,AuthorStyle::Loose=>ProfileStyle::Loose,AuthorStyle::Unspecified=>if extent>=cfg.full_mobility_distance{ProfileStyle::LongDrape}else{ProfileStyle::Loose}}};
+        // Measure only free hair. A distant rigid ornament or an outlier
+        // must not make a close-fitting crop respond like a long hanging lock.
+        let mut spans:Vec<_>=part.iter().copied().filter(|&i|r.weights[i]>0.)
+            .map(|i|distances[i]).collect();
+        let rank=spans.len().saturating_sub(1)*95/100;
+        let extent=if spans.is_empty(){0.}else{*spans.select_nth_unstable_by(rank,f32::total_cmp).1};
+        let free_style=if extent>=cfg.full_mobility_distance{ProfileStyle::LongDrape}
+            else if extent<=cfg.root_proximity+cfg.minimum_geodesic_length{ProfileStyle::ShortAnchored}
+            else {ProfileStyle::Loose};
+        let style=if count==0{ProfileStyle::ShortAnchored}else{match e.authored_style{
+            AuthorStyle::Braid=>ProfileStyle::CoherentBraid,
+            AuthorStyle::Curl=>ProfileStyle::Curled,
+            AuthorStyle::AlphaCards=>ProfileStyle::AlphaCard,
+            // A style tag alone does not locate the tie in this LOD.
+            AuthorStyle::Unspecified|AuthorStyle::Ponytail|AuthorStyle::Loose=>free_style,
+        }};
         per.push(ComponentProfile{vertex_indices:part.iter().map(|&i|i as u32).collect(),anchor_indices:part.iter().filter(|&&i|anchors[i]!=0).map(|&i|i as u32).collect(),style,parameters:style.parameters(),mobile_vertices:count,protected_or_ambiguous:part.iter().any(|&i|blocked[i]||regions[i]!=Region::VerifiedHair)});
     }
     let status=if mobile==0&&blocked.iter().any(|&b|b){ProfileStatus::Unqualified}else if mobile==0{ProfileStatus::Static}else if static_parts>0||blocked.iter().any(|&b|b){ProfileStatus::Partial}else{ProfileStatus::Candidate};
-    GeneratedProfile{status,mobility:r.weights,anchors,classification_reasons:reasons,components:per,original_skinning_unchanged:true}
+    let mut result=GeneratedProfile{status,mobility:r.weights,anchors,classification_reasons:reasons,components:per,original_skinning_unchanged:true};
+    for c in &result.components {
+        if c.style!=ProfileStyle::ShortAnchored {continue}
+        for &index in &c.vertex_indices {
+            let i=index as usize;
+            let fraction=((distances[i]-cfg.root_proximity)/cfg.full_mobility_distance).clamp(0.,1.);
+            // Limit the residual on short, scalp-hugging layers, preserving pins.
+            result.mobility[i]*=0.15+0.85*fraction*fraction*(3.-2.*fraction);
+        }
+    }
+    result
+}
+
+/// Re-root only independently qualified lock components. The reference mesh
+/// retains every original vertex, bone, triangle and seam. The second graph
+/// pass measures mobility from the actual ring instead of the scalp.
+fn apply_ties(geom:&DecodedGeometry,distances:&[f32],style:AuthorStyle,
+              cfg:ClassifierConfig,profile:&mut GeneratedProfile) {
+    use crate::tie::detect_ties;
+    if matches!(style,AuthorStyle::AlphaCards|AuthorStyle::Curl){return}
+    let ties=detect_ties(geom,distances,profile,cfg);
+    if ties.is_empty(){return}
+    let mut lock=vec![false;profile.components.len()];
+    let mut free=vec![false;profile.components.len()];
+    let mut points=geom.positions.iter().map(|&[x,y,z]|Vertex {
+        x,y,z,scalp_distance:f32::MAX,rigid:false
+    }).collect::<Vec<_>>();
+    for t in &ties {
+        if t.anchors.is_empty() || free[t.component] {return}
+        free[t.component]=true;
+        for &i in &t.anchors{points[i as usize].scalp_distance=0.;}
+        for &b in t.band_components.iter().chain(&t.proximal_components){lock[b]=true;}
+    }
+    if lock.iter().zip(&free).any(|(&a,&b)|a&&b){return}
+    let r=classifier::classify(&points,&geom.triangles,true,cfg);
+    if !r.has_mobile() || ties.iter().any(|t|
+        t.distal.iter().any(|&v|r.weights[v as usize]<=0.) ||
+        t.anchors.iter().any(|&v|r.roots[v as usize]==0)
+    ){return}
+    for (i,c) in profile.components.iter_mut().enumerate(){
+        if !lock[i]{continue}
+        for &v in &c.vertex_indices {
+            profile.mobility[v as usize]=0.;
+            profile.anchors[v as usize]=1;
+            profile.classification_reasons[v as usize]=Reason::RigidAnchor;
+        }
+        c.anchor_indices.clone_from(&c.vertex_indices);
+        c.mobile_vertices=0;
+        c.style=ProfileStyle::ShortAnchored;
+        c.parameters=c.style.parameters();
+    }
+    for t in ties{
+        let c=&mut profile.components[t.component];
+        c.anchor_indices=t.anchors;
+        c.mobile_vertices=t.distal.len();
+        c.style=if style==AuthorStyle::Braid{ProfileStyle::CoherentBraid}
+            else {ProfileStyle::CoherentPonytail};
+        c.parameters=c.style.parameters();
+        for &v in &c.vertex_indices{
+            let j=v as usize;
+            profile.anchors[j]=r.roots[j];
+            profile.mobility[j]=r.weights[j];
+            profile.classification_reasons[j]=if r.roots[j]!=0{Reason::RigidAnchor}else{Reason::Mobile};
+        }
+    }
+    profile.status=if profile.components.iter().any(|c|c.mobile_vertices==0 || c.protected_or_ambiguous){
+        ProfileStatus::Partial
+    }else{ProfileStatus::Candidate};
 }
 
 /// Profile cache keys are adapter-established content revisions, never actor

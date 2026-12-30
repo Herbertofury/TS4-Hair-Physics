@@ -62,7 +62,7 @@ pub fn prepare_hair(input: HairResources<'_>, cfg: classifier::Config) -> Result
         .ok_or(Profile(profile.status))?.style;
     let limits = guide_builder::derived_limits(geom, style)
         .ok_or(Guides(guide_builder::GuideBuildError::Bounds))?;
-    let layout = guide_builder::build_guides(geom, &profile, limits).map_err(Guides)?;
+    let layout = crate::seams::bindings(geom, &profile, limits).map_err(Guides)?;
     if layout.covered_mobile == 0 || layout.native_mobile_fallback != 0 {
         return Err(IncompleteCoverage { covered: layout.covered_mobile, uncovered: layout.native_mobile_fallback });
     }
