@@ -74,6 +74,6 @@ def main(log, private, source):
 
 if __name__ == "__main__":
     if len(sys.argv) != 4:
-        raise SystemExit("match_uploads.py ReShade.log PRIVATE_RECEIPTS_DIR real-geom-source-identity.json")
+        raise SystemExit("match_uploads.py OBSERVER_LOG PRIVATE_RECEIPTS_DIR real-geom-source-identity.json")
     main(*(pathlib.Path(arg) for arg in sys.argv[1:]))
 

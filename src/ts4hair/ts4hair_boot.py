@@ -1,0 +1,132 @@
+"""Standalone TS4 game script. This diagnostic build requires a disposable profile."""
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+GAME = '78222aeee942128060cf769986ad7ebd607bf626ce14feda03c586ee51e7a44f'
+EXTENSION = 'c526de0c20aaebb109624bf0db2800ea99fc20a2337266a71351f9a3ccbc04a7'
+NATIVE = '@DLL_SHA256@'
+REVISION = '@REVISION@'
+_handle = None
+_status = None
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def plain(path):
+    path = Path(os.path.abspath(str(path)))
+    for entry in reversed((path,) + tuple(path.parents)):
+        stat = entry.lstat()
+        require(not getattr(stat, 'st_file_attributes', 0) & 1024 and
+                not entry.is_symlink(), 'redirected component')
+    return path
+
+
+def digest(path, maximum):
+    path = plain(path)
+    stat = path.stat()
+    require(path.is_file() and stat.st_nlink == 1 and 0 < stat.st_size <= maximum,
+            'unexpected file')
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify(module_file):
+    archive = plain(Path(module_file).parent)
+    directory = archive.parent
+    require(archive.name == 'TS4HairPhysics.ts4script' and directory.name == 'TS4HairPhysics'
+            and directory.parent.name == 'Mods', 'install layout')
+    profile = directory.parent.parent
+    marker = plain(profile / '.apex-disposable-profile.json')
+    require(marker.stat().st_size <= 4096, 'marker size')
+    mark = json.loads(marker.read_bytes())
+    require(mark.get('disposable') is True and mark.get('validation_safety') is True
+            and profile.name == 'The Sims 4', 'QA profile required')
+    native = plain(directory / 'Native' / 'TS4HairPhysics.dll')
+    manifest = plain(native.parent / 'manifest.json')
+    require(manifest.stat().st_size <= 4096, 'manifest size')
+    info = json.loads(manifest.read_bytes())
+    require(info == dict(schema=1, protocol=1, mode='observe', game_sha256=GAME,
+                         revision=REVISION, dll_sha256=NATIVE,
+                         script_sha256=digest(archive, 2097152)), 'bundle mismatch')
+    require(digest(native, 16777216) == NATIVE, 'binary mismatch')
+    return profile, native
+
+def extension(dll_path):
+    folder = plain(dll_path)
+    require(folder.name.lower() == 'dlls' and folder.parent.name.lower() == 'python',
+            'unexpected interpreter')
+    exe = folder.parent.parent / 'TS4_x64.exe'
+    require(digest(exe, 134217728) == GAME, 'unsupported build')
+    path = plain(folder / '_ctypes_x64.pyd')
+    require(digest(path, 8388608) == EXTENSION, 'unsupported extension')
+    module = sys.modules.get('_ctypes')
+    if module is not None:
+        require(plain(module.__file__) == path, 'different extension owner')
+        return module
+    loader = importlib.machinery.ExtensionFileLoader('_ctypes', str(path))
+    spec = importlib.util.spec_from_file_location('_ctypes', str(path), loader=loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    sys.modules['_ctypes'] = module
+    return module
+
+
+def start():
+    global _handle, _status
+    require(_handle is None and sys.platform == 'win32' and sys.version_info[:2] == (3, 7),
+            'unsupported runtime')
+    profile, library = verify(__file__)
+    output = profile / 'TS4HairPhysics'
+    output.mkdir(exist_ok=True)
+    output = plain(output)
+    log = output / ('TS4HairPhysics-%d-%d.log' % (os.getpid(), time.time_ns()))
+    try:
+        import paths
+        native = extension(paths.DLL_PATH)
+
+        class UInt(native._SimpleCData):
+            _type_ = 'I'
+
+        class Wide(native._SimpleCData):
+            _type_ = 'Z'
+
+        class Start(native.CFuncPtr):
+            _flags_ = native.FUNCFLAG_STDCALL
+            _restype_ = UInt
+            _argtypes_ = (Wide,)
+
+        class Status(native.CFuncPtr):
+            _flags_ = native.FUNCFLAG_STDCALL
+            _restype_ = UInt
+            _argtypes_ = ()
+
+        class Library:
+            _handle = native.LoadLibrary(str(library))
+
+        _handle = Library()
+        _status = Status(('thp_dx11_status_v1', _handle))
+        launch = Start(('thp_dx11_start_v1', _handle))
+        require(launch(str(log)).value == 1, 'native start declined')
+        if '@MENU@' == 'enabled':
+            menu = Status(('thp_menu_start_v1', _handle))
+            require(menu().value == 1, 'menu unavailable')
+    except Exception as error:
+        with log.with_suffix('.json').open('x') as stream:
+            json.dump(dict(started=False, error=type(error).__name__, revision=REVISION), stream)
+        raise
+
+
+if __name__ == 'ts4hair_boot':
+    try:
+        start()
+    except Exception:
+        # Missing dependencies and unsupported game builds preserve gameplay.
+        pass

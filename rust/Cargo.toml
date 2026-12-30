@@ -8,7 +8,7 @@ description = "Independent portable hair simulation and automatic mobility class
 
 [lib]
 name = "ts4_hair_physics"
-crate-type = ["rlib", "cdylib"]
+crate-type = ["rlib", "cdylib", "staticlib"]
 
 [profile.release]
 opt-level = 3

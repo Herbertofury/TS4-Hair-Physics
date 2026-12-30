@@ -4,6 +4,21 @@
 
 An independent native hair-motion engine for The Sims 4. The goal is to animate existing EA and custom-content hairstyles automatically in Create-a-Sim and Live Mode, without converting every hairstyle, editing packages, replacing the entire Sim rig, or compromising the native visual style.
 
+## Direct DX11 diagnostic
+
+The standalone Windows test build loads from its own script and DLL. It does
+not need ReShade, RTBP, or another rendering proxy. Apex coordinates QA.
+The script currently requires a marked disposable test profile.
+Ctrl+Shift+H opens the modeless control panel when the game owns focus.
+It exposes presets, strength, stiffness, damping, free swing, inertia,
+gravity and wetness. The underlying solver consumes one settings snapshot per
+update. Per-Sim and per-style controls require verified owners.
+
+The detached backend has moved a contact-driven fixture. The game diagnostic
+only observes draw submissions. It cannot animate unverified hair.
+See [native diagnostics](native/dx11/README.md) and
+[qualification evidence](docs/RUNTIME-QUALIFICATION.md).
+
 ## Design target
 
 - Preserve original GEOM topology, textures, alpha cards, materials, shaders, morphs, outfit/occult identity, and existing skeletal animation.

@@ -22,3 +22,5 @@ pub mod posed_surface;
 pub mod instance;
 
 pub mod post_skin;
+pub mod skin;
+pub mod settings;

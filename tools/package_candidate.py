@@ -59,7 +59,7 @@ def main():
         rows["source/" + rel.as_posix()] = git("cat-file", "blob", oid)
     for raw, sha, name in args.artifact:
         if (pathlib.PurePosixPath(name).name != name or pathlib.PureWindowsPath(name).name != name
-                or pathlib.Path(name).suffix.lower() not in {".dll", ".addon64", ".exe"}):
+                or pathlib.Path(name).suffix.lower() not in {".dll", ".exe"}):
             raise ValueError("Invalid packaged binary basename")
         data = regular(pathlib.Path(raw))
         if digest(data) != sha.lower() or not data.startswith(b"MZ"):
@@ -72,11 +72,8 @@ def main():
         "revision": revision, "actual_in_game_hair_deformation_proven": False,
         "includes_user_content": False, "includes_third_party_host_binary": False,
         "runtime_artifact_roles": {"ts4_hair_physics.dll": "portable core candidate; not activated in game",
-          "ts4hp_reshade_observer_r1.addon64": "observer-only native actual API/DX11/draw/present proof; no hair identity or deformation",
-          "ts4hp_reshade_identity_candidate_r2.addon64": "experimental source-identity candidate only",
-          "ts4hp_draw_probe.addon64": "R3 diagnostic only",
-          "ts4hp_pose_probe.addon64": "R4 deferred diagnostic only"},
-        "do_not_install_both_observers_or_automatically_activate": True,
+          "TS4HairPhysics.dll": "standalone diagnostic with controls"},
+        "automatic_deployment": False,
         "members": [{"name": k, "bytes": len(v), "sha256": digest(v)} for k, v in sorted(rows.items())]}
     rows["manifest.json"] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
     with zipfile.ZipFile(args.out, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:

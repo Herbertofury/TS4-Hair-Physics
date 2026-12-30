@@ -193,6 +193,41 @@ impl PosedInstance {
     }
 
     pub fn step(&mut self, input: StepInput<'_>) -> Result<FullMeshContactCertificate, FrameError> {
+        self.step_inner(input, None)
+    }
+
+    /// Resolve a single snapshot per worker transaction. The optional style
+    /// ID must be a verified persistent hairstyle ID, never a mesh handle.
+    /// Ok(None) means disabled: keep the native draw and rebind on resume.
+    pub fn step_configured(
+        &mut self,
+        input: StepInput<'_>,
+        style_id: Option<u64>,
+        game_wetness: f32,
+    ) -> Result<Option<FullMeshContactCertificate>, FrameError> {
+        self.certificate = None;
+        self.changed = 0;
+        if input.draw.hair != self.draw.hair || style_id == Some(0) {
+            return Err(FrameError::Stale);
+        }
+        let controls = crate::settings::current(self.draw.hair.sim, style_id.unwrap_or(0))
+            .ok_or(FrameError::Busy)?;
+        if controls.enabled == 0 || controls.strength == 0. {
+            return Ok(None);
+        }
+        let wetness = controls.wetness_amount(game_wetness).ok_or(FrameError::Unverified)?;
+        let cfg = controls.config(*input.cfg);
+        let adjusted = StepInput {
+            cfg: &cfg,
+            inertia: input.inertia * (controls.inertia * controls.strength),
+            ..input
+        };
+        self.step_inner(adjusted, Some((controls, wetness))).map(Some)
+    }
+
+    fn step_inner(
+        &mut self, input: StepInput<'_>, controls: Option<(crate::settings::ThpSettings, f32)>,
+    ) -> Result<FullMeshContactCertificate, FrameError> {
         self.certificate = None;
         self.changed = 0;
         let d = input.draw;
@@ -236,7 +271,7 @@ impl PosedInstance {
             return Err(FrameError::Busy);
         }
         let mut advanced = 0;
-        let result = self.prepare(input, &mut advanced);
+        let result = self.prepare(input, &mut advanced, controls);
         match result {
             Ok((certificate, changed)) => {
                 std::mem::swap(&mut self.previous, &mut self.native);
@@ -259,6 +294,7 @@ impl PosedInstance {
         &mut self,
         input: StepInput<'_>,
         advanced: &mut usize,
+        controls: Option<(crate::settings::ThpSettings, f32)>,
     ) -> Result<(FullMeshContactCertificate, usize), FrameError> {
         let d = input.draw;
         let surfaces = input.surfaces;
@@ -274,6 +310,10 @@ impl PosedInstance {
                 .get(index)
                 .copied()
                 .unwrap_or_else(|| self.layout.chain_styles[index].parameters().solver);
+            let style = match controls {
+                Some((c, wet)) => c.style(style, wet).ok_or(FrameError::Unverified)?,
+                None => style,
+            };
             guide
                 .step_posed(
                     &self.previous[range.clone()],

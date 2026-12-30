@@ -2,7 +2,7 @@
 #include <cstdint>
 
 namespace ts4hp {
-// ReShade v6.9.1 D3D11DeviceContext::{UpdateSubresource,UpdateSubresource1}
+// Historical D3D11DeviceContext::{UpdateSubresource,UpdateSubresource1}
 // represents no destination box as (0, UINT64_MAX) on both paths. Derive
 // length only from the live resource whose generation is already verified.
 constexpr uint64_t upload_length(uint64_t extent,uint64_t offset,uint64_t bytes,uint32_t kind) {

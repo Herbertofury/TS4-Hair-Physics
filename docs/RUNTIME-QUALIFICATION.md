@@ -5,7 +5,7 @@ The actual game, recorded game video, offline assets, and detached GPU tests
 are separate evidence classes. Keep profiles, screenshots, clips, save IDs,
 logs, inventory, and the Apex binding local.
 
-## Live evidence
+## Live evidence before standalone migration
 
 The isolated R3 run used the registered game SHA-256
 `78222aeee942128060cf769986ad7ebd607bf626ce14feda03c586ee51e7a44f`
@@ -49,7 +49,7 @@ of the refused request.
   the immediate and deferred tests. Four indexed and instanced draw tests
   checked nonzero ranges, one replacement, two unchanged controls, and
   restoration of shader resources and constant buffers. See the
-  [reproduction guide](../native/reshade_observer/qualification/README.md).
+  [reproduction guide](../native/post_skin/README.md).
 * A five-pair single-actor CPU replay changed capsule p99 from 0.0765 to
   0.0456 ms and sphere p99 from 0.0401 to 0.0445 ms versus a forced pool.
   Hyperfine CLI medians over 10 runs changed from 61.709 to 66.751 ms for
@@ -60,7 +60,7 @@ of the refused request.
 
 | Scope | Required next proof |
 |---|---|
-| T901–T906, G901, G0–G3 | R4 recording and execution linkage, authoritative semantic owner, exact pose and all passes, real OFF/ON and negative controls. The backend has no right to replace an unqualified draw. |
+| T901–T906, G901, G0–G3 | Direct DX11 recording and execution linkage, authoritative semantic owner, exact pose and all passes, real OFF/ON and negative controls. The backend has no right to replace an unqualified draw. |
 | T907–T910, G902, G020, G040 | Runtime automatic cache, lifecycle and settings across actual content including unsupported cases. |
 | T911–T920, G903, G030 | Matched CAS and Live video, true posed body and clothing surfaces, equivalent Sway comparison, changing contact and wetness, measured gaps and clipping. |
 | T921–T924 | Validate actual reference behavior and renderer coexistence. Record and replay actual native inputs. |
