@@ -1,6 +1,6 @@
 //! Detached integration test. Compile with rustc --test from the native
 //! verification script. No test-only hooks are needed in production Rust.
-#[path = "../../../rust/src/lib.rs"]
+#[path = "../../rust/src/lib.rs"]
 mod production;
 use instance::fixture::Fixture;
 use native_draw::{Decision, DrawTransaction};

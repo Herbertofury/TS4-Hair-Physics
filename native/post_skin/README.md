@@ -1,16 +1,4 @@
-# Draw qualification and detached post-skin test
-
-R4 is an opt-in ReShade 6.9.1 API 21 observation add-on. It returns false for all cancelable graphics calls. Run it alone through the reversible QA host. It does not attach to a game automatically, replace draws, consume user profiles or install any game files.
-
-Build with CMake on Windows x64 using `native/reshade_observer/qualification` as source, e.g. `cmake -S native/reshade_observer/qualification -B "$Build" -G "Visual Studio 17 2022" -A x64`, then `cmake --build "$Build" --config Release --parallel 1` and `ctest --test-dir "$Build" -C Release --output-on-failure`. Run `python -B native/reshade_observer/qualification/test_match_uploads.py` to verify negative controls.
-
-## Evidence interpretation
-
-* `TS4HP_R4_HEALTH` reports presentations, indexed recording calls, submitted samples and constant-buffer provenance. A shader registration is independent of its use in a draw.
-* `TS4HP_R4` includes the presentation ordinal plus one at recording time, deferred flag, draw arguments, shader SHA-256, exact layout match, index, vertex and VS constant buffer bindings. Each buffer reports generation, last observed update, width, offset, total bytes and provenance. Provenance 1 is initial data, 2 immediate CPU update, 3 deferred CPU update, 4 Map and 5 copy. A zero indicates unknown. Only full CPU-provided initial or update data is inspected. The observer never reads write-only mapped memory and never reads back game resources.
-* The diagnostic filters by blend semantics, an exact matching vertex shader or 36-byte stride. None establishes identity. At most 768 samples are logged. The 2048-entry direct sampling table cools each slot for 1200 presents. A 64 MiB cumulative budget bounds index digest and candidate vertex-mask work, with at most one final 1 MiB buffer beyond the threshold. Table collisions, contention, partial updates, maps and unavailable inputs can leave data missing.
-* `submitted_pose` concerns a CPU payload at recording time only. Deferred submission order, execution, actual joint ownership, object association and all passes require separate evidence. A sample can never authorize mutation. `match_uploads.py LOG PRIVATE_RECEIPTS_DIR SOURCE_JSON` compares complete uploads against local EA and CC evidence. It rejects duplicate and unrelated signatures, partial or instanced draws and mismatched extents. Its strongest result is a static candidate.
-* Sway 1.0 beta's local native file contains seven structurally valid DXBC shader containers, five pixel and two geometry stages. One geometry input includes primitive ID. The supplied archive contains compiled code and no loose native or HLSL source. These observations motivated a separately authored geometry-stage test. They do not establish how the other mod uses its shaders, and no Sway files are dependencies.
+# Standalone Direct3D 11 post-skin backend
 
 ## Detached WARP fixture
 
@@ -21,7 +9,7 @@ The Windows test supplies the currently installed VS924 and VS978 through the ex
 The following commands assume explicit paths for the existing External CAS debug dependency directory and matching Rust library, current TS4 shader file, Windows SDK FXC and unused private evidence path. Use the toolchain matching the existing library.
 
 ```powershell
-$Source = "native/reshade_observer/qualification"
+$Source = "native/post_skin"
 $Core = (Resolve-Path "rust/target/release/ts4_hair_physics.dll").Path
 cmake -S $Source -B $Build "-DTHP_DEFORM_IMPORT_LIBRARY=$Core.lib"
 cmake --build $Build --config Release --target warp_fixture --parallel 1
@@ -34,7 +22,7 @@ Only the R4 add-on is a test-host input. Keep WARP DLLs, helper executables, pri
 
 ## DX11 issue backend
 
-The optional `ts4hp_dx11_backend` static target embeds the original GS at build time. Set `THP_FXC` to the Windows SDK FXC path. R4 remains observation-only. No host callback currently activates the backend on unqualified game submissions.
+The optional `ts4hp_dx11_backend` static target embeds the original GS at build time. Set `THP_FXC` to the Windows SDK FXC path. No host callback currently activates the backend on unqualified game submissions.
 
 1. Create one `ts4hp::dx11::Lane` for each exclusive device context generation. Keep the lane across resets and stream replacement. Draw tokens must increase strictly within the lane, even when the previous upload was abandoned.
 2. Create `Stream(lane)` and call `prepare` off the render path for each exact mesh, shader pair, input layout and indexed range. Pass the absolute post-base corner mapping for this range. Keep source references alive while their identity is used. Rebuild on generation changes.

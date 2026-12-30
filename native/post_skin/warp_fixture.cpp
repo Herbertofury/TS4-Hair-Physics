@@ -8,7 +8,7 @@
 #include <cstring>
 #include <cstdint>
 #ifdef THP_TEST_RUST_ABI
-#include "../../../include/hair/deform_abi.h"
+#include "../../include/hair/deform_abi.h"
 #endif
 using Microsoft::WRL::ComPtr;
 #define VERIFY(x) do { if(!(x)){std::fprintf(stderr,"fixture failure at line %d\n",__LINE__);return __LINE__;} }while(0)

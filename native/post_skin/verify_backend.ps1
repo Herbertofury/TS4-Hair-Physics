@@ -22,7 +22,7 @@ $files=@($Fxc)
 foreach($name in @('CMakeLists.txt','dx11_backend.cpp','dx11_backend.hpp','post_skin.hlsl','backend_tests.cpp','rust_warp.rs','verify_backend.ps1')){
     $files+= Join-Path $source $name
 }
-$files+=@(Get-ChildItem -LiteralPath (Join-Path $source '../../../rust/src') -File -Filter '*.rs' | Sort-Object Name | ForEach-Object FullName)
+$files+=@(Get-ChildItem -LiteralPath (Join-Path $source '../../rust/src') -File -Filter '*.rs' | Sort-Object Name | ForEach-Object FullName)
 $before=@(Measure-Inputs $files)
 $rust=rustc --version
 if($LASTEXITCODE){throw 'Rust compiler unavailable'}
