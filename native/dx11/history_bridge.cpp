@@ -2,6 +2,7 @@
 #include "async_pose.hpp"
 #include "sample_window.hpp"
 #include "skin_identity.hpp"
+#include "influence_stats.hpp"
 #include <bcrypt.h>
 #include <cstdio>
 #include <memory>
@@ -126,6 +127,15 @@ void service(void(*log)(const char*),bool stopping) noexcept {
                     BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,skin_scratch.data(),
                         static_cast<ULONG>(length),weights.data(),32)>=0;
                 char line[1280]{};
+                static InfluenceScratch influence_scratch;
+                InfluenceSummary stats;
+                if(exact && influence_scratch.calculate(skin_scratch.data(),length,stats)){
+                    std::snprintf(line,sizeof(line),
+                        "THP_WEIGHTS ordinal=%llu batch=%llu exec=%llu joints=%u active=%u,%u,%u,%u sums=%u..%u ordered=%s sorted_rows=%s sorted_lanes=%s labels=%s",
+                        s.ordinal,s.batch,r.execution,stats.joints,stats.count[0],stats.count[1],stats.count[2],stats.count[3],
+                        stats.low,stats.high,Hex(stats.ordered).text,Hex(stats.sorted_rows).text,Hex(stats.sorted_lanes).text,Hex(stats.labels).text);
+                    log(line);
+                }
 #ifdef THP_CAPTURED_POSE
                 if(s.cas_layout && s.shader_size && r.vertex_bytes%36==0 && r.morph_bytes/16==r.vertex_bytes/36){
                     const auto &p=*l.data;

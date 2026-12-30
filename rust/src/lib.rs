@@ -25,3 +25,5 @@ pub mod post_skin;
 pub mod skin;
 pub mod captured_pose;
 pub mod settings;
+pub mod motion;
+pub mod live_catalog;

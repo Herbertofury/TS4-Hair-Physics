@@ -3,6 +3,7 @@
 #include "../sample_window.hpp"
 #include "../async_pose.hpp"
 #include "../history_bridge.hpp"
+#include "../influence_stats.hpp"
 #include <string>
 #include <dxgi1_2.h>
 #include <cstdio>
@@ -32,6 +33,11 @@ int main(){
         TEST(skin_pattern(v,72,b,16,len)&&std::memcmp(a,b,len)==0);
         v[56]=9;
         TEST(skin_pattern(v,72,b,16,len)&&std::memcmp(a,b,len)!=0);
+        auto scratch=std::make_unique<ts4hp::capture::InfluenceScratch>();
+        ts4hp::capture::InfluenceSummary x,y;
+        TEST(scratch->calculate(a,16,x)&&scratch->calculate(b,16,y));
+        TEST(x.joints==2 && x.count[0]==1 && x.count[1]==1 && x.low==255 && x.high==255);
+        TEST(x.labels!=y.labels && x.ordered==y.ordered && x.sorted_lanes==y.sorted_lanes);
         v[56]=61;
         TEST(!skin_pattern(v,72,b,16,len)&&!len);
         TEST(!skin_pattern(v,71,b,16,len)&&!len);

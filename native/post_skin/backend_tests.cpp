@@ -136,6 +136,10 @@ bool run(bool deferred,bool instanced,Bridge bridge=nullptr,const float *points=
     r.context=ctx.Get();
     r.mesh={vb.Get(),ib.Get(),ia.Get(),vs.Get(),ps.Get(),DXGI_FORMAT_R16_UINT,36,2,4,1,2,3,4,
             {3,1,3,1,start,instanced}};
+    // Legacy synthetic-control ABI. Installed CAS cases below instead use
+    // the exact game bytecode and the independent External CAS reader.
+    std::memcpy(r.mesh.vs_hash.data(),ts4hp::vs924,65);
+    r.mesh.vs_bytes=3268;r.mesh.shader_generation=5;r.mesh.pass_generation=4;
     r.vs_cb2=cb.Get();r.gs_srv[0]=old_views[0];r.gs_srv[1]=old_views[1];r.gs_cb2=prior.Get();
     r.topology=D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;r.stride=stride;
     r.serial=11;r.context_generation=12;r.draw_token=13;r.complete=r.whole_constants=r.no_stream_output=true;
@@ -283,7 +287,9 @@ bool run(bool deferred,bool instanced,Bridge bridge=nullptr,const float *points=
     immediate->ClearState();
     return true;
 }
-#if defined(THP_RUST_WARP)
+#if defined(THP_CAS_WARP)
+#include "dx11_backend_cas_tests.hpp"
+#elif defined(THP_RUST_WARP)
 extern "C" __declspec(dllexport) uint32_t thp_rust_warp(uint32_t deferred,Bridge bridge,const float *points,const u32 *map){
     return bridge && run(deferred!=0,false,bridge,points,map);
 }

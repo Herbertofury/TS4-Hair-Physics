@@ -3,6 +3,8 @@
 #include <wrl/client.h>
 #include <cstddef>
 #include <cstdint>
+#include <array>
+#include "cas_shaders/contract.hpp"
 
 namespace ts4hp::dx11 {
 using u32 = uint32_t;
@@ -27,13 +29,46 @@ struct Mesh {
     u32 vertex_offset{}, index_offset{}, vertex_count{};
     u64 vertex_generation{}, index_generation{}, topology_generation{}, device_generation{};
     Range range{};
+    // Capture this digest and size from the exact CreateVertexShader event.
+    // A missing receipt is never interpreted as the legacy VS924 path.
+    std::array<char,65> vs_hash{};
+    u32 vs_bytes{};
+    u64 shader_generation{},pass_generation{};
+    ID3D11Buffer *morph{};
+    u64 morph_generation{};
+    u32 morph_offset{},morph_stride{};
+    u32 stage() const noexcept;
     bool same(const Mesh &m) const noexcept;
+};
+
+struct Constant {
+    ID3D11Buffer *buffer{};
+    u64 lifetime{},revision{};
+    // Both zero denotes a whole-buffer binding, otherwise D3D11.1 units.
+    u32 first{},count{};
+    bool same(const Constant &v) const noexcept;
+};
+struct Pass {
+    using Bindings=std::array<Constant,6>;
+    Bindings source{},prior{};
+    // Copy the verified submission-time transform values. No caller-owned
+    // slice pointer survives qualification. Retire on any rebind or update.
+    bool capture(const Mesh &mesh,u64 draw,const cas::Constants &c) noexcept;
+    bool valid(const Mesh &mesh,u64 draw,u64 pose,ID3D11Device *d) const noexcept;
+    bool same(const Pass &p) const noexcept;
+private:
+    friend class Ticket;
+    Bindings pinned_{};
+    Mesh owner_{};
+    u64 draw_{},pass_{},shader_{},pose_{};
+    u32 program_{};
+    std::array<float,16> inverse_{};
 };
 
 // Supplied by the recording owner. Deferred contexts cannot be reconstructed
 // using immediate-context getters. Advance serial on every bind/mutation and
 // invalidate the record on unknown command state, list reset or lifetime loss.
-// CB2 must be a whole buffer. Ranged constant bindings are unsupported.
+// Legacy controls require whole CB2. CAS uses explicit source/prior ranges.
 struct Recording {
     ID3D11DeviceContext *context{};
     Mesh mesh{};
@@ -45,6 +80,8 @@ struct Recording {
     u32 stride{};
     u64 serial{}, context_generation{}, draw_token{};
     bool complete{}, whole_constants{}, no_stream_output{};
+    Pass pass{};
+    u64 pose_token{};
     bool same(const Recording &r) const noexcept;
     void invalidate() noexcept { *this={}; }
 };
@@ -82,6 +119,7 @@ private:
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11GeometryShader> shader_;
     ComPtr<ID3D11Buffer> deltas_;
+    ComPtr<ID3D11Buffer> inverse_;
     ComPtr<ID3D11ShaderResourceView> views_[2];
     Lane &lane_;
     u64 active_{};
