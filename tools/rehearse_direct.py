@@ -38,6 +38,10 @@ def rehearsal(bundle, expected, game, compiler):
         deployed=side.qualify(target,manifest,game_pin)
         code="""import sys,zipimport
 loader=zipimport.zipimporter(sys.argv[1])
+roster=loader.get_code('ts4hair_roster')
+scope={'__name__':'roster_qualification'}
+exec(roster,scope)
+assert callable(scope['install']) and callable(scope['candidates'])
 module=loader.get_code('ts4hair_boot')
 env={'__name__':'qualification'}
 exec(module,env)

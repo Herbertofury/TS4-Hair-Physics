@@ -14,6 +14,7 @@ NATIVE = '@DLL_SHA256@'
 REVISION = '@REVISION@'
 _handle = None
 _status = None
+_client_source = None
 
 
 def require(ok, message):
@@ -85,7 +86,7 @@ def result_code(value):
 
 
 def start():
-    global _handle, _status
+    global _handle, _status, _client_source
     require(_handle is None and sys.platform == 'win32' and sys.version_info[:2] == (3, 7),
             'unsupported runtime')
     profile, library = verify(__file__)
@@ -125,8 +126,18 @@ def start():
             menu = Status(('thp_menu_start_v1', _handle))
             menu_accepted = result_code(menu()) == 1
             require(menu_accepted, 'menu unavailable')
+        # The zone manager can be absent in the main menu or in draft CAS.
+        # Neither condition permits inferring a Live owner from a portrait.
+        try:
+            import ts4hair_roster
+            require(plain(Path(ts4hair_roster.__file__).parent)
+                    == plain(Path(__file__).parent), 'different roster owner')
+            _client_source = ts4hair_roster.install()
+        except Exception:
+            _client_source = None
         with log.with_suffix('.json').open('x') as stream:
-            json.dump(dict(native_status=result_code(_status()), menu_worker_started=menu_accepted,
+            json.dump(dict(client_events_registered=_client_source is not None,
+                           native_status=result_code(_status()), menu_worker_started=menu_accepted,
                            revision=REVISION, observation_only=True), stream)
     except Exception as error:
         with log.with_suffix('.json').open('x') as stream:

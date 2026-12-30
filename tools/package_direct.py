@@ -52,7 +52,8 @@ def build(dll, expected, revision, out):
     source = (ROOT / 'src/ts4hair/ts4hair_boot.py').read_bytes().replace(b'\r\n', b'\n')
     source = source.replace(b'@DLL_SHA256@',sha(native).encode()).replace(
         b'@REVISION@',revision.encode()).replace(b'@MENU@',b'enabled')
-    sources = [('ts4hair_boot.py',source)]
+    roster = (ROOT / 'src/ts4hair/ts4hair_roster.py').read_bytes().replace(b'\r\n', b'\n')
+    sources = [('ts4hair_boot.py',source), ('ts4hair_roster.py',roster)]
     compiled, compiler = compile_payloads(sources,apex / '.work/build-python37/python.exe')
     script = pack(dict(sources + compiled + [('MINHOOK-LICENSE.txt',
                    (ROOT / 'native/dx11/MINHOOK-LICENSE.txt').read_bytes())]))
