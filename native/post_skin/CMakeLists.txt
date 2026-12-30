@@ -13,6 +13,24 @@ if(THP_FXC)
       /Fh "${stage_header}" "${CMAKE_CURRENT_SOURCE_DIR}/post_skin.hlsl"
     DEPENDS post_skin.hlsl VERBATIM)
   add_library(ts4hp_dx11_backend STATIC dx11_backend.cpp "${stage_header}")
+  foreach(variant IN ITEMS 658 900 902 931 933 967 992)
+    set(gs "${CMAKE_CURRENT_BINARY_DIR}/guarded_${variant}.hpp")
+    add_custom_command(OUTPUT "${gs}"
+      COMMAND "${THP_FXC}" /nologo /T gs_5_0 /E main /WX /Ges /DTHP_GPU_PACKET=1
+        /DVS_REF=${variant} /Vn ts4hp_guarded_${variant} /Fh "${gs}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cas_shaders/cas.hlsl"
+      DEPENDS cas_shaders/cas.hlsl VERBATIM)
+    target_sources(ts4hp_dx11_backend PRIVATE "${gs}")
+  endforeach()
+  foreach(variant IN ITEMS 658 900 902 931 933 967 992)
+    set(guarded "${CMAKE_CURRENT_BINARY_DIR}/guarded_${variant}.hpp")
+    add_custom_command(OUTPUT "${guarded}"
+      COMMAND "${THP_FXC}" /nologo /T gs_5_0 /E main /WX /Ges /DTHP_GPU_PACKET=1
+        /DVS_REF=${variant} /Vn ts4hp_guarded_${variant} /Fh "${guarded}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cas_shaders/cas.hlsl"
+      DEPENDS cas_shaders/cas.hlsl VERBATIM)
+    target_sources(ts4hp_dx11_backend PRIVATE "${guarded}")
+  endforeach()
   add_dependencies(ts4hp_dx11_backend ts4hp_cas_shaders)
   target_include_directories(ts4hp_dx11_backend PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/cas_shaders")
   target_compile_definitions(ts4hp_dx11_backend PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)

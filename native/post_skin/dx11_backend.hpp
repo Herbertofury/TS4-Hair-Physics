@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <array>
 #include "cas_shaders/contract.hpp"
+#include "../dx11/current_pose.hpp"
 
 namespace ts4hp::dx11 {
 using u32 = uint32_t;
@@ -37,6 +38,10 @@ struct Mesh {
     ID3D11Buffer *morph{};
     u64 morph_generation{};
     u32 morph_offset{},morph_stride{};
+    // Nonzero together selects the gated GPU-only path. Owner pins the
+    // resolved instance, not a Sim selection, mesh digest or buffer address.
+    u64 owner_token{},palette_generation{};
+    u32 required_passes{};
     u32 stage() const noexcept;
     bool same(const Mesh &m) const noexcept;
 };
@@ -74,7 +79,7 @@ struct Recording {
     Mesh mesh{};
     ID3D11Buffer *vs_cb2{};
     ID3D11GeometryShader *gs{};
-    ID3D11ShaderResourceView *gs_srv[2]{};
+    ID3D11ShaderResourceView *gs_srv[3]{};
     ID3D11Buffer *gs_cb2{};
     D3D11_PRIMITIVE_TOPOLOGY topology{};
     u32 stride{};
@@ -82,6 +87,11 @@ struct Recording {
     bool complete{}, whole_constants{}, no_stream_output{};
     Pass pass{};
     u64 pose_token{};
+    // Independent live receipt produced after validating all pass bindings.
+    // The group source draw ordinal may differ from this pass's draw token.
+    gpu::Stamp expected_group{};
+    Constant gs_cb6{};
+    bool gpu_slots_verified{}; // GS t2/b6 known; no outstanding UAV writers
     bool same(const Recording &r) const noexcept;
     void invalidate() noexcept { *this={}; }
 };
@@ -120,9 +130,11 @@ private:
     ComPtr<ID3D11GeometryShader> shader_;
     ComPtr<ID3D11Buffer> deltas_;
     ComPtr<ID3D11Buffer> inverse_;
+    ComPtr<ID3D11Buffer> expected_;
     ComPtr<ID3D11ShaderResourceView> views_[2];
     Lane &lane_;
     u64 active_{};
+    gpu::Stamp last_group_{};
     bool disabled_{};
 };
 
@@ -140,8 +152,14 @@ public:
     bool instanced() const noexcept {return saved_.mesh.range.instanced;}
     u64 upload(u64 draw,const float *deltas,size_t vertices) noexcept;
     u32 issue(u64 draw,u64 stream,Range range) noexcept;
+    // Same-command-lane only, after complete group preflight. No call
+    // to upload(). The producer owns the views until the call returns.
+    // 0 = not issued, 1 = issued/restored, 2 = issued/disable. Even a
+    // shader-side fallback is issued once and must NEVER be replayed.
+    u32 issue_gpu(u64 draw,Range range,const gpu::Correction &packet) noexcept;
 private:
     bool current(u64 draw) const noexcept;
+    u32 submit(Range range,const gpu::Correction *packet) noexcept;
     Stream &stream_;
     const Recording &live_;
     const Recording saved_;

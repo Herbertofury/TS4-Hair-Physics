@@ -23,6 +23,10 @@ uint32_t thp_settings_get(uint64_t sim, uint64_t hair, ThpSettings* out);
 uint32_t thp_settings_set(uint64_t sim, uint64_t hair, const ThpSettings* value);
 uint32_t thp_settings_reset(uint64_t sim, uint64_t hair);
 uint32_t thp_settings_preset(uint32_t preset, ThpSettings* out);
+/* Atomic effective snapshot for one verified Sim and style. Eight floats
+ * in GuideConfig order. On a zero return discard the output and reset. */
+uint32_t thp_settings_guide_v1(uint64_t sim, uint64_t hair, float wetness,
+                               float max_displacement, float* destination);
 uint32_t thp_settings_open(void);
 uint32_t thp_settings_save(void);
 #ifdef __cplusplus

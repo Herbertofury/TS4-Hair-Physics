@@ -6,20 +6,22 @@ cbuffer p2:register(b2){float4 b;}
 cbuffer p3:register(b3){float4 c;}
 cbuffer p4:register(b4){float4 d;}
 cbuffer p5:register(b5){float4 e;}
+cbuffer p6:register(b6){float4 f;}
+Buffer<float> priorSRV:register(t2);
 float4 base(float4 p:POSITION):SV_Position{return p;}
 float4 paint(float4 p:SV_Position):SV_Target{return float4(1,0,0,1);}
 struct M { float4 position:SV_Position; float4 color:COLOR; };
 [maxvertexcount(3)]
 void marker(triangle float4 src[3]:SV_Position, inout TriangleStream<M> dst){
  [unroll]for(uint i=0;i<3;++i) {
-   M o;o.position=float4(i==0?-.75:i==1?-.25:-.5,i==2?.25:-.25,.5,1);
-   o.color=float4(a.x,b.x,c.x,d.x+e.x);
+   M o;o.position=float4(i==0?-.75:i==1?-.25:-.5,i==2?.875:.375,.5,1);
+   o.color=float4(a.x,b.x,c.x,d.x+e.x+f.x+priorSRV[0]);
    dst.Append(o);
  }
 }
 float4 check(M input):SV_Target{return input.color;}
 )hlsl";
-static bool check_stage(unsigned stage,const void *code,size_t size,const char *hash,bool deferred){
+static bool check_stage(unsigned stage,const void *code,size_t size,const char *hash,bool deferred,unsigned mode){
     CHECK(ts4hp::observed_stage(size,hash)==stage);
     unsigned char digest[32]{};
     CHECK(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,(PUCHAR)code,static_cast<ULONG>(size),digest,32)>=0);
@@ -131,6 +133,22 @@ static bool check_stage(unsigned stage,const void *code,size_t size,const char *
     }
     ts4hp::cas::Constants transform{{obj,768},{buf2+64,128},{buf4+64,64},{buf5+64,64},
                                       {identity,16},{identity,16},51,51};
+    float slot6[128]{};slot6[64]=.5f;
+    float slot2=.25f;
+    ComPtr<ID3D11Buffer> old6,old2;
+    ComPtr<ID3D11ShaderResourceView> oldView;
+    OK(make(slot6,sizeof(slot6),4,old6));OK(make(&slot2,sizeof(slot2),8,old2));
+    D3D11_SHADER_RESOURCE_VIEW_DESC oldDesc{};oldDesc.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
+    oldDesc.Format=DXGI_FORMAT_R32_FLOAT;oldDesc.Buffer.NumElements=1;
+    OK(dev->CreateShaderResourceView(old2.Get(),&oldDesc,&oldView));
+    c->GSSetShaderResources(2,1,oldView.GetAddressOf());
+    c->GSSetConstantBuffers1(6,1,old6.GetAddressOf(),&first,&span);
+    if(mode){
+        mesh.owner_token=101;mesh.palette_generation=12;mesh.required_passes=127;
+        r.expected_group={101,45,46,51,3,12,11,53,54,3,127};
+        r.gs_srv[2]=oldView.Get();r.gs_cb6={old6.Get(),31,41,first,span};
+        r.gpu_slots_verified=true;
+    }
     auto bad=transform;
     if(scaled)bad.matched_token++;
     else if(shadow)bad.light.count=16;
@@ -171,6 +189,77 @@ static bool check_stage(unsigned stage,const void *code,size_t size,const char *
     Ticket moved_ticket(stream,old_pose,13);
     CHECK(!moved_ticket.upload(13,&deltas[0][0],3));
     Ticket ticket(stream,r,13);
+    if(mode){
+        // Isolate the GPU handoff. Only the correction's status and deltas
+        // are authoritative GPU data. Its own stale expected CB deliberately
+        // disagrees with the independent host reservation in every case.
+        using namespace ts4hp::gpu;
+        const auto expected=r.expected_group;
+        auto stale_stamp=expected;++stale_stamp.owner;
+        auto actual=expected;if(mode==3)++actual.tick;
+        UINT statusWords[21]{};
+        std::memcpy(statusWords+1,&actual,sizeof(actual));
+        if(mode==2)statusWords[0]=16;
+        ComPtr<ID3D11Buffer> delta,guard,claimed;
+        ComPtr<ID3D11ShaderResourceView> deltaView,guardView;
+        auto make_view=[&](const void *valuesIn,UINT n,UINT bytesPerElement,DXGI_FORMAT format,
+                           ComPtr<ID3D11Buffer> &buffer,ComPtr<ID3D11ShaderResourceView> &srv){
+            D3D11_BUFFER_DESC desc{};
+            desc.ByteWidth=n*bytesPerElement;
+            desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS;
+            D3D11_SUBRESOURCE_DATA init{valuesIn,0,0};
+            HRESULT hr=dev->CreateBuffer(&desc,&init,&buffer);
+            if(FAILED(hr))return hr;
+            D3D11_SHADER_RESOURCE_VIEW_DESC v{};v.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
+            v.Format=format;v.Buffer.NumElements=n;
+            return dev->CreateShaderResourceView(buffer.Get(),&v,&srv);
+        };
+        OK(make_view(deltas,9,16,DXGI_FORMAT_R32G32B32A32_FLOAT,delta,deltaView));
+        OK(make_view(statusWords,21,4,DXGI_FORMAT_R32_UINT,guard,guardView));
+        D3D11_BUFFER_DESC stampDesc{};stampDesc.ByteWidth=sizeof(Stamp);stampDesc.BindFlags=4;
+        D3D11_SUBRESOURCE_DATA stampInit{&stale_stamp,0,0};
+        OK(dev->CreateBuffer(&stampDesc,&stampInit,&claimed));
+        Correction packet{deltaView.Get(),guardView.Get(),claimed.Get(),expected};
+        auto decline=[&](Recording candidate,const Correction &input){
+            Ticket t(stream,candidate,13);
+            return !t.issue_gpu(13,candidate.mesh.range,input);
+        };
+        auto changed=packet;
+        ++changed.stamp.owner;CHECK(decline(r,changed));
+        changed=packet;++changed.stamp.contact;CHECK(decline(r,changed));
+        changed=packet;++changed.stamp.topology;CHECK(decline(r,changed));
+        changed=packet;++changed.stamp.pose;CHECK(decline(r,changed));
+        changed=packet;++changed.stamp.palette;CHECK(decline(r,changed));
+        changed=packet;++changed.stamp.group;CHECK(decline(r,changed));
+        changed=packet;++changed.stamp.frame;CHECK(decline(r,changed));
+        changed=packet;++changed.stamp.tick;CHECK(decline(r,changed));
+        changed=packet;changed.deltas=guardView.Get();CHECK(decline(r,changed));
+        changed=packet;changed.guard=deltaView.Get();CHECK(decline(r,changed));
+        changed=packet;changed.expected=nullptr;CHECK(decline(r,changed));
+        auto badrecord=r;badrecord.gpu_slots_verified=false;CHECK(decline(badrecord,packet));
+        badrecord=r;++badrecord.context_generation;CHECK(decline(badrecord,packet));
+        badrecord=r;++badrecord.mesh.morph_generation;CHECK(decline(badrecord,packet));
+        badrecord=r;++badrecord.mesh.vertex_generation;CHECK(decline(badrecord,packet));
+        badrecord=r;badrecord.gs_cb6.count=1;CHECK(decline(badrecord,packet));
+        badrecord=r;badrecord.expected_group.passes=0;
+        changed=packet;changed.stamp.passes=0;CHECK(decline(badrecord,changed));
+        CHECK(!ticket.upload(13,&deltas[0][0],3));
+        auto wrong_range=mesh.range;wrong_range.first=1;CHECK(!ticket.issue_gpu(13,wrong_range,packet));
+        ++r.expected_group.tick;CHECK(!ticket.issue_gpu(13,mesh.range,packet));--r.expected_group.tick;
+        ++r.gs_cb6.revision;CHECK(!ticket.issue_gpu(13,mesh.range,packet));--r.gs_cb6.revision;
+        if(!deferred){
+            ID3D11ShaderResourceView *empty=nullptr;
+            c->GSSetShaderResources(2,1,&empty);
+            CHECK(!ticket.issue_gpu(13,mesh.range,packet));
+            c->GSSetShaderResources(2,1,&r.gs_srv[2]);
+            UINT zero=0;
+            c->GSSetConstantBuffers1(6,1,&r.gs_cb6.buffer,&zero,&span);
+            CHECK(!ticket.issue_gpu(13,mesh.range,packet));
+            c->GSSetConstantBuffers1(6,1,&r.gs_cb6.buffer,&first,&span);
+        }
+        CHECK(ticket.issue_gpu(13,mesh.range,packet)==1);
+        CHECK(!ticket.issue_gpu(13,mesh.range,packet));
+    }else{
     const auto token=ticket.upload(13,&deltas[0][0],3);CHECK(token);
     ++r.pass.prior[4].first;CHECK(!ticket.issue(13,token,mesh.range));--r.pass.prior[4].first;
     ++mesh.pass_generation;CHECK(!ticket.issue(13,token,mesh.range));--mesh.pass_generation;
@@ -182,6 +271,7 @@ static bool check_stage(unsigned stage,const void *code,size_t size,const char *
     }
     CHECK(ticket.issue(13,token,mesh.range)==1);
     CHECK(!ticket.issue(13,token,mesh.range));
+    }
     c->VSSetShader(base.Get(),nullptr,0);
     c->PSSetShader(check.Get(),nullptr,0);
     c->GSSetShader(marker.Get(),nullptr,0);
@@ -193,9 +283,10 @@ static bool check_stage(unsigned stage,const void *code,size_t size,const char *
     immediate->End(q.Get());immediate->CopyResource(read.Get(),rt.Get());
     D3D11_MAPPED_SUBRESOURCE pixels{};OK(immediate->Map(read.Get(),0,D3D11_MAP_READ,0,&pixels));
     const auto *row=reinterpret_cast<const float*>(static_cast<const uint8_t*>(pixels.pData)+32*pixels.RowPitch);
-    const auto *destination=row+4*48,*restored=row+4*16;
-    const bool valid=destination[0]==1 && destination[3]==1 && restored[0]==1.f/16 &&
-        restored[1]==3.f/16 && restored[2]==4.f/16 && restored[3]==11.f/16;
+    const auto *destination=row+4*(mode>=2?16:48),*other=row+4*(mode>=2?48:16);
+    const auto *restored=reinterpret_cast<const float*>(static_cast<const uint8_t*>(pixels.pData)+12*pixels.RowPitch)+4*16;
+    const bool valid=destination[0]==1 && destination[3]==1 && other[0]==0 && other[3]==0 &&
+        restored[0]==1.f/16 && restored[1]==3.f/16 && restored[2]==4.f/16 && restored[3]==23.f/16;
     if(!valid)std::fprintf(stderr,"VS%u deferred=%d moved=%g/%g restored=%g,%g,%g,%g\n",
         stage,int(deferred),destination[0],destination[3],restored[0],restored[1],restored[2],restored[3]);
     immediate->Unmap(read.Get(),0);CHECK(valid);
@@ -204,10 +295,15 @@ static bool check_stage(unsigned stage,const void *code,size_t size,const char *
     for(unsigned i=0;i<1000 && status==S_FALSE;++i)status=immediate->GetData(q.Get(),&stats,sizeof(stats),0);
     CHECK(status==S_OK && stats.IAPrimitives==2 && stats.GSInvocations==2 && stats.GSPrimitives==2);
     immediate->ClearState();
-    std::printf("VS%u %s displaced=1 restored=b0,b2,b3,b4,b5 issued=1 controls=1 PASS\n",
+    if(mode)std::printf("VS%u %s GPU %s restored=t2,b6 issued=1 controls=1 PASS\n",
+        stage,deferred?"deferred":"immediate",mode==1?"accepted":mode==2?"rejected-status":"rejected-tick");
+    else std::printf("VS%u %s displaced=1 restored=b0,b2,b3,b4,b5 issued=1 controls=1 PASS\n",
         stage,deferred?"deferred":"immediate");
     return true;
 }
 extern "C" __declspec(dllexport) int verify(unsigned id,const void *code,size_t bytes,const char *hash){
-    return check_stage(id,code,bytes,hash,false) && check_stage(id,code,bytes,hash,true)?0:1;
+    for(unsigned mode=0;mode<4;++mode)for(bool deferred:{false,true})
+        if(!check_stage(id,code,bytes,hash,deferred,mode))return 1;
+    std::fflush(stdout);
+    return 0;
 }

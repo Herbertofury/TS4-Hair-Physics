@@ -74,7 +74,7 @@ fn bounded(v: Vec3) -> bool {
 
 /// Exact copies of one bound follower (e.g. UV cuts) must receive the
 /// same correction. Never join vertices by distance or positions alone.
-fn follower_links(vertices: &[Vec3], bindings: &[crate::deform::VertexBinding]) -> Box<[usize]> {
+pub(crate) fn follower_links(vertices: &[Vec3], bindings: &[crate::deform::VertexBinding]) -> Box<[usize]> {
     let mut next: Vec<_> = (0..vertices.len()).collect();
     let mut first = std::collections::BTreeMap::new();
     let bits = |x: f32| if x == 0. { 0 } else { x.to_bits() };

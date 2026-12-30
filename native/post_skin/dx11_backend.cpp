@@ -3,6 +3,13 @@
 #include <cmath>
 #include <limits>
 #include <cstring>
+#include "guarded_658.hpp"
+#include "guarded_900.hpp"
+#include "guarded_902.hpp"
+#include "guarded_931.hpp"
+#include "guarded_933.hpp"
+#include "guarded_967.hpp"
+#include "guarded_992.hpp"
 #include "cas_658.hpp"
 #include "cas_900.hpp"
 #include "cas_902.hpp"
@@ -20,6 +27,56 @@ bool owner(ID3D11DeviceChild *obj,ID3D11Device *expected) noexcept {
     ComPtr<ID3D11Device> actual;
     obj->GetDevice(&actual);
     return actual.Get()==expected;
+}
+u32 stage_bit(u32 id) noexcept {
+    switch(id){
+        case 658:return 1;case 900:return 2;case 902:return 4;
+        case 931:return 8;case 933:return 16;case 967:return 32;
+        case 992:return 64;default:return 0;
+    }
+}
+bool same_stamp(const gpu::Stamp &a,const gpu::Stamp &b) noexcept {
+    static_assert(sizeof(gpu::Stamp)==80);
+    return std::memcmp(&a,&b,sizeof(a))==0;
+}
+bool gpu_mode(const Mesh &m) noexcept {
+    return m.required_passes && !(m.required_passes&~127u) && m.owner_token &&
+        m.palette_generation && (stage_bit(m.stage())&m.required_passes);
+}
+bool valid_group(const Recording &r,const gpu::Stamp &prior) noexcept {
+    const auto &s=r.expected_group;
+    const auto &m=r.mesh;
+    return gpu_mode(m) && r.gpu_slots_verified && s.owner==m.owner_token &&
+        s.topology==m.topology_generation && s.palette==m.palette_generation &&
+        s.vertices==m.vertex_count && s.pose==r.pose_token && s.passes==m.required_passes &&
+        s.tick>prior.tick && s.frame && s.frame>=prior.frame && s.pose>=prior.pose &&
+        s.contact && s.contact>=prior.contact && s.group>prior.group && s.draw>prior.draw;
+}
+bool input_view(ID3D11Device *d,ID3D11ShaderResourceView *view,DXGI_FORMAT format,
+                u32 count,u32 bytes) noexcept {
+    if(!owner(view,d))return false;
+    D3D11_SHADER_RESOURCE_VIEW_DESC v{};view->GetDesc(&v);
+    if(v.ViewDimension!=D3D11_SRV_DIMENSION_BUFFER || v.Format!=format ||
+       v.Buffer.FirstElement || v.Buffer.NumElements!=count)return false;
+    ComPtr<ID3D11Resource> src;view->GetResource(&src);
+    ComPtr<ID3D11Buffer> buffer;
+    if(!src || FAILED(src.As(&buffer)))return false;
+    D3D11_BUFFER_DESC desc{};buffer->GetDesc(&desc);
+    return desc.ByteWidth==bytes && desc.Usage==D3D11_USAGE_DEFAULT &&
+        desc.BindFlags==(D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_UNORDERED_ACCESS) &&
+        !desc.MiscFlags && !desc.CPUAccessFlags;
+}
+bool valid_packet(const gpu::Correction &packet,const Recording &r,ID3D11Device *d) noexcept {
+    const u32 n=r.mesh.vertex_count;
+    if(!same_stamp(packet.stamp,r.expected_group) ||
+       !input_view(d,packet.deltas,DXGI_FORMAT_R32G32B32A32_FLOAT,n*3,n*48) ||
+       !input_view(d,packet.guard,DXGI_FORMAT_R32_UINT,21,84) ||
+       !owner(packet.expected,d))return false;
+    D3D11_BUFFER_DESC desc{};packet.expected->GetDesc(&desc);
+    if(desc.ByteWidth!=sizeof(gpu::Stamp) || desc.BindFlags!=D3D11_BIND_CONSTANT_BUFFER ||
+       desc.Usage!=D3D11_USAGE_DEFAULT || desc.CPUAccessFlags || desc.MiscFlags)return false;
+    for(auto *old:r.gs_srv)if(old==packet.guard || old==packet.deltas)return false;
+    return true;
 }
 bool legacy(u32 stage) noexcept {return stage==924 || stage==978;}
 bool visible(u32 stage) noexcept {return stage==902||stage==933||stage==967||stage==992;}
@@ -58,6 +115,14 @@ void set_gs(ID3D11DeviceContext1 *c,u32 slot,const Constant &v) noexcept {
     }else c->GSSetConstantBuffers(slot,1,&v.buffer);
 }
 struct Program {const void *bytes{};size_t length{};};
+Program select_guarded(u32 stage) noexcept {
+    switch(stage){
+#define GUARDED(id) case id:return {ts4hp_guarded_##id,sizeof(ts4hp_guarded_##id)}
+        GUARDED(658);GUARDED(900);GUARDED(902);GUARDED(931);GUARDED(933);GUARDED(967);GUARDED(992);
+#undef GUARDED
+        default:return {};
+    }
+}
 Program select_stage(u32 stage) noexcept {
     switch(stage){
 #define VARIANT(id) case id:return {ts4hp_cas_##id,sizeof(ts4hp_cas_##id)}
@@ -71,6 +136,7 @@ bool valid_mesh(ID3D11Device *d,const Mesh &m,const u32 *corners,size_t n) noexc
     const auto &r=m.range;
     const u32 width=m.format==DXGI_FORMAT_R16_UINT?2:m.format==DXGI_FORMAT_R32_UINT?4:0;
     auto stage=m.stage();
+    if((m.owner_token || m.required_passes || m.palette_generation) && !gpu_mode(m))return false;
     if(!supported(stage)||!m.shader_generation||!m.pass_generation)return false;
     if(!d || !corners || !n || n!=r.count || n%3 || n>UINT32_MAX/4 ||
        r.instances!=1 || (r.start && !r.instanced) || !width || m.index_offset%width ||
@@ -125,6 +191,14 @@ bool verify_immediate(const Recording &r) noexcept {
     const auto stage=r.mesh.stage();
     if(!legacy(stage)){
         if(FAILED(c->QueryInterface(IID_PPV_ARGS(&c1))))return false;
+        if(gpu_mode(r.mesh)){
+            ComPtr<ID3D11ShaderResourceView> t2;
+            c->GSGetShaderResources(2,1,&t2);
+            if(t2.Get()!=r.gs_srv[2] || !bound(c1.Get(),false,6,r.gs_cb6))return false;
+            ComPtr<ID3D11Predicate> pred;BOOL condition{};
+            c->GetPredication(&pred,&condition);
+            if(pred)return false;
+        }
         ComPtr<ID3D11Buffer> extra;UINT bytes{},offset{};
         c->IAGetVertexBuffers(1,1,&extra,&bytes,&offset);
         if(extra.Get()!=r.mesh.morph || bytes!=r.mesh.morph_stride || offset!=r.mesh.morph_offset)return false;
@@ -204,22 +278,29 @@ bool Mesh::same(const Mesh &m) const noexcept {
         index_generation==m.index_generation && topology_generation==m.topology_generation &&
         device_generation==m.device_generation && range.same(m.range) && vs_hash==m.vs_hash &&
         vs_bytes==m.vs_bytes && shader_generation==m.shader_generation && pass_generation==m.pass_generation &&
-        morph==m.morph && morph_generation==m.morph_generation && morph_offset==m.morph_offset && morph_stride==m.morph_stride;
+        morph==m.morph && morph_generation==m.morph_generation && morph_offset==m.morph_offset && morph_stride==m.morph_stride &&
+        owner_token==m.owner_token && palette_generation==m.palette_generation && required_passes==m.required_passes;
 }
 bool Recording::same(const Recording &r) const noexcept {
     return context==r.context && mesh.same(r.mesh) && vs_cb2==r.vs_cb2 && gs==r.gs &&
         gs_srv[0]==r.gs_srv[0] && gs_srv[1]==r.gs_srv[1] && gs_cb2==r.gs_cb2 &&
         topology==r.topology && stride==r.stride && serial==r.serial &&
         context_generation==r.context_generation && draw_token==r.draw_token &&
-        pose_token==r.pose_token && pass.same(r.pass) && complete==r.complete && whole_constants==r.whole_constants && no_stream_output==r.no_stream_output;
+        gs_srv[2]==r.gs_srv[2] && gs_cb6.same(r.gs_cb6) && gpu_slots_verified==r.gpu_slots_verified &&
+        same_stamp(expected_group,r.expected_group) && pose_token==r.pose_token && pass.same(r.pass) && complete==r.complete && whole_constants==r.whole_constants && no_stream_output==r.no_stream_output;
 }
 bool Stream::prepare(ID3D11Device *device,const Mesh &mesh,const uint32_t *corners,size_t count) noexcept {
     if(device_ || !valid_mesh(device,mesh,corners,count) ||
        device->GetFeatureLevel()<D3D_FEATURE_LEVEL_11_0 || FAILED(device->GetDeviceRemovedReason()))return false;
     ComPtr<ID3D11GeometryShader> shader;
-    const auto program=select_stage(mesh.stage());
+    const bool guarded=gpu_mode(mesh);
+    const auto program=guarded?select_guarded(mesh.stage()):select_stage(mesh.stage());
     if(!program.bytes || FAILED(device->CreateGeometryShader(program.bytes,program.length,nullptr,&shader)))return false;
-    ComPtr<ID3D11Buffer> inverse;
+    ComPtr<ID3D11Buffer> inverse,expected;
+    if(guarded){
+        D3D11_BUFFER_DESC cb{};cb.ByteWidth=sizeof(gpu::Stamp);cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+        if(FAILED(device->CreateBuffer(&cb,nullptr,&expected)))return false;
+    }
     if(mesh.stage()==658){
         D3D11_BUFFER_DESC cb{};cb.ByteWidth=64;cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
         if(FAILED(device->CreateBuffer(&cb,nullptr,&inverse)))return false;
@@ -233,7 +314,7 @@ bool Stream::prepare(ID3D11Device *device,const Mesh &mesh,const uint32_t *corne
     if(FAILED(device->CreateBuffer(&b,&data,&map)))return false;
     b.Usage=D3D11_USAGE_DEFAULT;
     b.ByteWidth=mesh.vertex_count*bytes_per_vertex;
-    if(FAILED(device->CreateBuffer(&b,nullptr,&delta)))return false;
+    if(!guarded && FAILED(device->CreateBuffer(&b,nullptr,&delta)))return false;
     D3D11_SHADER_RESOURCE_VIEW_DESC v{};
     v.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
     v.Format=DXGI_FORMAT_R32_UINT;
@@ -242,7 +323,8 @@ bool Stream::prepare(ID3D11Device *device,const Mesh &mesh,const uint32_t *corne
     if(FAILED(device->CreateShaderResourceView(map.Get(),&v,&ids)))return false;
     v.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;
     v.Buffer.NumElements=mesh.vertex_count*3;
-    if(FAILED(device->CreateShaderResourceView(delta.Get(),&v,&updates)))return false;
+    if(!guarded && FAILED(device->CreateShaderResourceView(delta.Get(),&v,&updates)))return false;
+    expected_.Swap(expected);
     inverse_.Swap(inverse);device_=device;mesh_=mesh;shader_.Swap(shader);deltas_.Swap(delta);
     views_[0].Swap(ids);views_[1].Swap(updates);
     return true;
@@ -268,13 +350,15 @@ bool Ticket::current(u64 draw) const noexcept {
     if(legacy(r.mesh.stage())){
         if(!cb_valid(r.vs_cb2,s.device_.Get()))return false;
     }else if(!r.pass.valid(r.mesh,draw,r.pose_token,s.device_.Get()) || r.vs_cb2 || r.gs_cb2)return false;
+    if(s.expected_ && (!valid_group(r,s.last_group_) || !slice_ok(r.gs_cb6,s.device_.Get()) ||
+         r.gs_cb6.buffer==s.expected_.Get()))return false;
     if(r.gs_cb2 && !owner(r.gs_cb2,s.device_.Get()))return false;
     for(auto *view:r.gs_srv)
         if(view && (!owner(view,s.device_.Get()) || view==s.views_[0].Get() || view==s.views_[1].Get()))return false;
     return SUCCEEDED(s.device_->GetDeviceRemovedReason());
 }
 u64 Ticket::upload(u64 draw,const float *deltas,size_t n) noexcept {
-    if(token_ || !deltas || n!=saved_.mesh.vertex_count || !current(draw) ||
+    if(stream_.expected_ || token_ || !deltas || n!=saved_.mesh.vertex_count || !current(draw) ||
        draw<=stream_.lane_.last_)return 0;
     for(size_t i=0;i<n*12;++i)
         if(!std::isfinite(deltas[i]) || (i%4==3 && deltas[i]!=0))return 0;
@@ -286,7 +370,16 @@ u64 Ticket::upload(u64 draw,const float *deltas,size_t n) noexcept {
     return token_;
 }
 u32 Ticket::issue(u64 draw,u64 token,Range args) noexcept {
-    if(!token || token!=token_ || !current(draw) || !saved_.mesh.range.same(args))return 0;
+    if(stream_.expected_ || !token || token!=token_ || !current(draw) || !saved_.mesh.range.same(args))return 0;
+    return submit(args,nullptr);
+}
+u32 Ticket::issue_gpu(u64 draw,Range args,const gpu::Correction &packet) noexcept {
+    if(!stream_.expected_ || token_ || !current(draw) || draw<=stream_.lane_.last_ ||
+       !saved_.mesh.range.same(args) || !valid_packet(packet,saved_,stream_.device_.Get()) ||
+       packet.expected==stream_.expected_.Get())return 0;
+    return submit(args,&packet);
+}
+u32 Ticket::submit(Range args,const gpu::Correction *packet) noexcept {
     auto *c=saved_.context;
     const bool immediate=c->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE;
     if(immediate && !verify_immediate(saved_))return 0;
@@ -294,8 +387,18 @@ u32 Ticket::issue(u64 draw,u64 token,Range args) noexcept {
     ComPtr<ID3D11DeviceContext1> c1;
     if(!legacy(id) && FAILED(c->QueryInterface(IID_PPV_ARGS(&c1))))return 0;
     consumed_=true;
-    ID3D11ShaderResourceView *resources[]={stream_.views_[0].Get(),stream_.views_[1].Get()};
-    c->GSSetShaderResources(0,2,resources);
+    if(packet){
+        stream_.lane_.last_=saved_.draw_token;
+        token_=stream_.active_=stream_.lane_.active_=reinterpret_cast<u64>(packet->deltas);
+        stream_.last_group_=saved_.expected_group;
+        // Never use the producer's own expected buffer as evidence. The
+        // native owner supplies this independent reservation for the pass.
+        c->UpdateSubresource(stream_.expected_.Get(),0,nullptr,&saved_.expected_group,0,0);
+        c->GSSetConstantBuffers(6,1,stream_.expected_.GetAddressOf());
+    }
+    ID3D11ShaderResourceView *resources[]={stream_.views_[0].Get(),
+        packet?packet->deltas:stream_.views_[1].Get(),packet?packet->guard:nullptr};
+    c->GSSetShaderResources(0,packet?3:2,resources);
     if(legacy(id))c->GSSetConstantBuffers(2,1,&saved_.vs_cb2);
     else for(u32 i=0;i<6;++i)if(uses_gs(id,i)){
         if(i==3){
@@ -307,7 +410,8 @@ u32 Ticket::issue(u64 draw,u64 token,Range args) noexcept {
     if(args.instanced) c->DrawIndexedInstanced(args.count,args.instances,args.first,args.base,args.start);
     else c->DrawIndexed(args.count,args.first,args.base);
     c->GSSetShader(nullptr,nullptr,0);
-    c->GSSetShaderResources(0,2,saved_.gs_srv);
+    c->GSSetShaderResources(0,packet?3:2,saved_.gs_srv);
+    if(packet)set_gs(c1.Get(),6,saved_.gs_cb6);
     if(legacy(id))c->GSSetConstantBuffers(2,1,&saved_.gs_cb2);
     else for(u32 i=0;i<6;++i)if(uses_gs(id,i))set_gs(c1.Get(),i,saved_.pass.prior[i]);
     if(FAILED(stream_.device_->GetDeviceRemovedReason()) || (immediate && !verify_immediate(saved_))){

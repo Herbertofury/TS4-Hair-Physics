@@ -32,9 +32,10 @@ if(PROJECT_IS_TOP_LEVEL)
   add_custom_command(OUTPUT "${consumer}"
     COMMAND "${THP_FXC}" /nologo /T cs_5_0 /E main /WX /Ges /Vn consume_pose /Fh "${consumer}" "${CMAKE_CURRENT_SOURCE_DIR}/consumer.hlsl"
     DEPENDS consumer.hlsl ../current_pose.hlsl VERBATIM)
+  add_subdirectory(../guide_warp guide)
   add_library(cas_warp SHARED tests.cpp residual.cpp "${consumer}")
   add_dependencies(cas_warp guarded_cas)
   target_include_directories(cas_warp PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_compile_options(cas_warp PRIVATE /W4 /WX /permissive- /EHsc)
-  target_link_libraries(cas_warp PRIVATE current_pose d3d11 d3dcompiler)
+  target_link_libraries(cas_warp PRIVATE current_pose guide_gpu d3d11 d3dcompiler)
 endif()

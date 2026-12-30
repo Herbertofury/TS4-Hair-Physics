@@ -36,7 +36,8 @@ struct Frame {
     u64 frame{},pose{},draw{},serial{};
     // Deferred: the recorder has observed every relevant command since
     // reset, including predication and CS state. No stale snapshots allowed.
-    // CS, b0..2, t0..3 and u0..1 must be empty. Unbind prior result SRVs
+    // CS, b0..2, t0..3 and u0..1 (also u2 on VS933/992) must be empty.
+    // Unbind prior result SRVs
     // in every consumer stage before reuse. Draw IDs must be unique lane-wide.
     bool complete{},compute_slots_empty{},unpredicated{};
     u64 tick{}; // physics clock, distinct from frame and draw
@@ -49,6 +50,11 @@ struct Output {
     ID3D11ShaderResourceView *pose{},*guard{};
     u32 vertices{},roots{};
     u64 draw{},frame{},pose_generation{};
+    // VS933/992 only. Buffer<float4> at [2*i] = world normal and [2*i+1]
+    // = world tangent, both w=0. Same current draw guard as pose.
+    ID3D11ShaderResourceView *axes{};
+    ID3D11DeviceContext1 *context{};
+    u64 owner{},topology{},palette{},tick{};
 };
 struct Stamp {
     u64 owner{},tick{},frame{},pose{},topology{},palette{},draw{},contact{},group{};
@@ -90,8 +96,8 @@ private:
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11ComputeShader> shader_,finalize_;
     ComPtr<ID3D11Buffer> data_[4],constants_;
-    ComPtr<ID3D11ShaderResourceView> inputs_[4],outputs_[2];
-    ComPtr<ID3D11UnorderedAccessView> targets_[2];
+    ComPtr<ID3D11ShaderResourceView> inputs_[4],outputs_[3];
+    ComPtr<ID3D11UnorderedAccessView> targets_[3];
     u32 vertices_{},roots_{},palette_start_{},row_count_{};
     u64 used_{},last_draw_{},last_frame_{},last_pose_{},last_serial_{};
     bool disabled_{},emulated_{};

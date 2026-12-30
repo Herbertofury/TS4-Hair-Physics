@@ -33,3 +33,5 @@ pub mod strands;
 pub mod seams;
 #[cfg(test)]
 pub mod mesh_motion_test;
+#[cfg(test)]
+mod gpu_stream_test;

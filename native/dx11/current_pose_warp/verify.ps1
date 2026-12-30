@@ -26,6 +26,8 @@ function Get-CurrentPosePins($files){
         [ordered]@{file=$f.Name;size=$f.Length;sha256=(Get-FileHash -LiteralPath $f.FullName).Hash}
     }
 }
+$inputs+=@(Get-ChildItem -LiteralPath "$PSScriptRoot/.." -Filter "guide_*" -File | Sort-Object Name | ForEach-Object FullName)
+$inputs+=Join-Path $PSScriptRoot "../guide_warp/CMakeLists.txt"
 $before=@(Get-CurrentPosePins $inputs)
 if($before[0].sha256 -ne "62ffab0f85c3af8ace5a375c968216d1ada2b1c9c2d18f32aa4b25d250a0b101"){throw 'PRECOMP changed'}
 cmake -S $PSScriptRoot -B $Build -G 'Visual Studio 17 2022' -A x64 "-DTHP_FXC=$Fxc"
@@ -67,6 +69,9 @@ foreach($vs in $stages){
     foreach($mode in @('immediate','deferred')){
         if(@($moved|Where-Object {$_ -like "VS$vs $mode Rust contact -> guarded GS PASS valid=1 native_exact=7 bytes_per_pass=*"}).Count -ne 1){throw "Missing $mode guarded result VS$vs"}
     }
+}
+foreach($mode in @('immediate','deferred')){
+    if(@($moved|Where-Object {$_ -like "Current pose -> GPU guides -> 7 guarded passes $mode PASS*"}).Count -ne 1){throw "Missing $mode GPU solver"}
 }
 $lines+=$moved
 if(($before|ConvertTo-Json -Compress) -ne (@(Get-CurrentPosePins $inputs)|ConvertTo-Json -Compress)){throw 'Inputs changed'}

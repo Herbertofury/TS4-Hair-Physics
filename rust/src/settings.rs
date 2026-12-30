@@ -165,6 +165,34 @@ pub fn current(sim: u64, hair: u64) -> Option<ThpSettings> {
     Some(LIVE.try_read().ok()?.effective((sim, hair)))
 }
 
+/// One nonblocking effective snapshot, including the global veto.
+/// Zero means native output only. Never reuse an earlier snapshot.
+///
+/// # Safety
+/// out must point to eight writable, non-aliased floats in GuideConfig order.
+#[no_mangle]
+pub unsafe extern "C" fn thp_settings_guide_v1(
+    sim: u64, hair: u64, wet: f32, maximum: f32, out: *mut f32,
+) -> u32 {
+    guarded(|| {
+        if out.is_null() || sim == 0 || hair == 0 || !(maximum > 0. && maximum <= 1000.) {
+            return None;
+        }
+        let settings = current(sim, hair)?;
+        if settings.enabled == 0 || settings.strength == 0. || !settings.valid() {
+            return None;
+        }
+        let base = Config::default();
+        let values = [base.dt, base.gravity * settings.gravity,
+            settings.inertia * settings.strength,
+            settings.damping / (0.75 + settings.bounce),
+            settings.strength, settings.stiffness, settings.wetness_amount(wet)?, maximum];
+        // SAFETY: the caller provides exactly one writable GuideConfig.
+        unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len()) };
+        Some(())
+    })
+}
+
 const LIMIT: u64 = 8 * 1024 * 1024;
 const HEADER: &[u8] = b"THPSET01";
 fn checksum(bytes: &[u8]) -> u32 {

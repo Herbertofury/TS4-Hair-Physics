@@ -1,4 +1,4 @@
-#include "../current_pose.hpp"
+#include "../guide_gpu.hpp"
 #include "../../post_skin/cas_shaders/contract.hpp"
 #include <d3dcompiler.h>
 #include <array>
@@ -18,12 +18,13 @@ struct Pass {
     Geo original,corrected;
     Buffer obj,stream;
     UINT stride{};
-    std::array<Buffer,9> receipts{};
+    std::array<Buffer,15> receipts{};
 };
 #define CHECK(x) do{if(!(x)){std::fprintf(stderr,"residual failed line=%d deferred=%d: %s\n",__LINE__,int(deferred),#x);return false;}}while(false)
 #define DX(x) CHECK(SUCCEEDED(x))
+using Toggle=u32(*)(u32);
 static bool run(const Program *programs,const float *points,const UINT *corners,const float *changes,
-                u64 tick,u64 pose,u64 contact,u64 owner,u64 topology,bool deferred){
+                u64 tick,u64 pose,u64 contact,u64 owner,u64 topology,bool deferred,GuideGpu::ReadControls reader,Toggle toggle){
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> immediate,context;
     ComPtr<ID3D11DeviceContext1> c;
@@ -193,6 +194,65 @@ static bool run(const Program *programs,const float *points,const UINT *corners,
         CHECK(!gpu.correct(f,solver.certificate,solver,group));
         ++f.draw;++f.frame;f.serial+=3;f.object.bind+=3;f.object.transition+=3;
     }
+    // Independent of the CPU residual path. Advance one guide from
+    // current base+morph streams, process a native cross-pass group and
+    // collide a capsule on the third step. No readback until execution.
+    auto &primary=passes[6];CHECK(programs[6].id==992);
+    Contract mainKey{c.Get(),primary.ia.Get(),primary.vs.Get(),1,2,owner,topology,7,9,UINT(programs[6].len)};
+    std::memcpy(mainKey.hash.data(),programs[6].digest,65);
+    CurrentPose current;CHECK(current.prepare(mainKey,elements,11,skin,4,&root,1));
+    const UINT chain[]={0,1,2}, guide[]={0,3,2,0};
+    constexpr UINT one=0x3f800000;
+    const UINT weights[]={0,0,0,0,1,1,0,one,2,2,0,one,2,2,0,one};
+    GuideGpu dynamic;
+    CHECK(dynamic.prepare(c.Get(),owner,topology,7,127,{4,2,3,1,corners,chain,guide,weights,nullptr},1));
+    float capsule[]={-.5f,1,0,.01f,.5f,1,0,0,-.5f,1,0,0,.5f,1,0,0};
+    GuideFrame step{};
+    step.options.gravity=0;
+    step.capsules=capsule;step.count=1;
+    step.complete_colliders=step.all_passes_verified=step.empty_compute_slots=true;
+    Buffer flags[6],movedDelta,handDelta;DX(make(192,0,nullptr,handDelta));DX(make(192,0,nullptr,movedDelta));
+    base[2].joints=0;
+    f.contract=mainKey;f.object.buffer=primary.obj.Get();
+    for(UINT k=0;k<6;++k){
+        if(k==1)for(auto &v:base)v.p[0]+=8;
+        c->UpdateSubresource(vb.Get(),0,nullptr,base,0,0);
+        ++f.base.revision;++f.frame;++f.pose;++f.draw;++f.tick;
+        f.serial+=4;f.object.bind+=4;f.object.transition+=4;
+        if(k==1)for(auto &pass:passes)draw(pass,9,nullptr,nullptr);
+        bind(primary);
+        Output live{};CHECK(current.dispatch(f,f,live)&&live.axes);
+        step.stamp={owner,f.tick,f.frame,f.pose,topology,7,f.draw,contact+k,100+k,4,127};
+        step.reset=false; // First tick and resume must rebase automatically.
+        capsule[9]=capsule[13]=k==2?-1.f:1.f;
+        if(k>=4){
+            const float start=-.015f,end=k==4?start:-.005f;
+            const float hand[]={start,-.01f,points[10],.01f,start,.08f,points[10],0,
+                                end,-.01f,points[10],0,end,.08f,points[10],0};
+            std::memcpy(capsule,hand,sizeof(hand));
+        }
+        Correction applied{};
+        auto invalid=step;invalid.stamp.owner++;
+        CHECK(!dynamic.step(live,invalid,applied)&&!applied.guard);
+        if(!k){
+            CHECK(!dynamic.step_configured(live,step,owner,0,0,reader,applied));
+            CHECK(!dynamic.step_configured(live,step,owner,23,NAN,reader,applied));
+        }
+        if(k==4){
+            CHECK(toggle(0)==1);
+            CHECK(!dynamic.step_configured(live,step,owner,23,0,reader,applied)&&!applied.guard);
+            CHECK(toggle(1)==1);
+        }
+        CHECK(dynamic.step_configured(live,step,owner,23,0,reader,applied));
+        ComPtr<ID3D11Resource> guard;applied.guard->GetResource(&guard);
+        DX(make(84,0,nullptr,flags[k]));
+        c->CopyResource(flags[k].Get(),guard.Get());
+        if(k==1||k==5){
+            ComPtr<ID3D11Resource> delta;applied.deltas->GetResource(&delta);
+            c->CopyResource(k==1?movedDelta.Get():handDelta.Get(),delta.Get());
+        }
+        if(k)for(auto &pass:passes)draw(pass,9+k,&applied,applied.expected);
+    }
     if(deferred){
         ComPtr<ID3D11CommandList> list;DX(c->FinishCommandList(FALSE,&list));immediate->ExecuteCommandList(list.Get(),FALSE);
     }
@@ -239,11 +299,50 @@ static bool run(const Program *programs,const float *points,const UINT *corners,
         std::printf("VS%u %s Rust contact -> guarded GS PASS valid=1 native_exact=7 bytes_per_pass=%u\n",
             id,deferred?"deferred":"immediate",6*pass.stride);
     }
+    float motion[48]{};
+    DX(read(movedDelta,motion,sizeof(motion)));
+    for(UINT i=0;i<6;++i){
+        UINT bits{};DX(read(flags[i],&bits,4));
+        if(i<2||i>=4){if(bits)std::fprintf(stderr,"phase=%u error=%x\n",i,bits);CHECK(bits==0);}
+        if(i==2)CHECK(bits&(1u<<20));
+        if(i==3)CHECK(bits&(1u<<25));
+    }
+    CHECK(motion[0]==0 && motion[24]<-1e-5f);
+    float push[48]{};
+    DX(read(handDelta,push,sizeof(push)));
+    const float gap=8.f/8192+push[24]-.005f;
+    CHECK(push[0]==0 && push[24]>0 && gap>0 && gap<.0002f);
+    for(auto &p:passes){
+        const UINT n=p.stride/4;
+        std::vector<float> a(6*n),b(6*n);
+        DX(read(p.receipts[9],a.data(),6*p.stride));
+        DX(read(p.receipts[10],b.data(),6*p.stride));
+        for(unsigned i=0;i<6;++i){
+            const auto j=(i+1)*n-4;
+            for(unsigned k=0;k<3;++k)
+                CHECK(std::abs(b[j+k]-(a[j+k]+motion[corners[i]*12+k]))<1e-6f);
+            if(!corners[i])CHECK(!std::memcmp(&a[i*n],&b[i*n],p.stride));
+        }
+        for(unsigned k=11;k<=13;++k){
+            DX(read(p.receipts[k],b.data(),6*p.stride));
+            CHECK(!std::memcmp(a.data(),b.data(),6*p.stride));
+        }
+        DX(read(p.receipts[14],b.data(),6*p.stride));
+        for(unsigned i=0;i<6;++i){
+            const auto j=(i+1)*n-4;
+            for(unsigned k=0;k<3;++k)
+                CHECK(std::abs(b[j+k]-(a[j+k]+push[corners[i]*12+k]))<1e-6f);
+            if(!corners[i])CHECK(!std::memcmp(&a[i*n],&b[i*n],p.stride));
+        }
+    }
+    std::printf("Capsule moves tip %g m, clear gap %g m, native reset and fixed roots across all passes\n",push[24],gap);
+    std::printf("Current pose -> GPU guides -> 7 guarded passes %s PASS tip=%g collision_and_prior_native=14\n",
+                deferred?"deferred":"immediate",motion[24]);
     immediate->ClearState();
     return true;
 }
 extern "C" __declspec(dllexport) int verify_residual(const Program *programs,const float *points,const UINT *corners,
-    const float *changes,u64 tick,u64 pose,u64 contact,u64 owner,u64 topology){
-    return run(programs,points,corners,changes,tick,pose,contact,owner,topology,false)&&
-        run(programs,points,corners,changes,tick,pose,contact,owner,topology,true)?0:1;
+    const float *changes,u64 tick,u64 pose,u64 contact,u64 owner,u64 topology,GuideGpu::ReadControls reader,Toggle toggle){
+    return run(programs,points,corners,changes,tick,pose,contact,owner,topology,false,reader,toggle)&&
+        run(programs,points,corners,changes,tick,pose,contact,owner,topology,true,reader,toggle)?0:1;
 }

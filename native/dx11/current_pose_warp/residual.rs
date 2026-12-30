@@ -15,7 +15,13 @@ struct Program {
 #[link(name="cas_warp")]
 extern "C" {
     fn verify_residual(programs:*const Program, vertices:*const [f32;4], corners:*const u32,
-        changes:*const Delta, tick:u64, pose:u64, contact:u64, owner:u64, topology:u64) -> i32;
+        changes:*const Delta, tick:u64, pose:u64, contact:u64, owner:u64, topology:u64,
+        controls: unsafe extern "C" fn(u64,u64,f32,f32,*mut f32)->u32,toggle:extern "C" fn(u32)->u32) -> i32;
+}
+extern "C" fn toggle(enabled:u32)->u32{
+    let mut setting=settings::ThpSettings::preset(1).unwrap();
+    setting.enabled=enabled;
+    unsafe {settings::thp_settings_set(0,0,&setting)}
 }
 #[test]
 fn solver_to_seven_passes(){
@@ -56,9 +62,22 @@ fn solver_to_seven_passes(){
     assert_eq!(changes[0],Delta::default());
     assert!(changes.iter().any(|v|v.position[0]>0.));
     assert!(changes.iter().any(|v|v.normal!=[0.;4]));
+    let mut setting=settings::ThpSettings::preset(1).unwrap();
+    setting.gravity=0.;
+    let mut opts=[0f32;8];
+    let read=|o:&mut [f32;8]|unsafe{settings::thp_settings_guide_v1(d.hair.sim,23,0.,0.1,o.as_mut_ptr())};
+    assert_eq!(unsafe{settings::thp_settings_set(d.hair.sim,23,&setting)},1);
+    assert_eq!(read(&mut opts),1);
+    assert_eq!(opts,[1./120.,0.,1.,1.,1.,1.,0.,0.1]);
+    setting.enabled=0;
+    assert_eq!(unsafe{settings::thp_settings_set(0,0,&setting)},1);
+    assert_eq!(read(&mut opts),0);
+    setting.enabled=1;
+    assert_eq!(unsafe{settings::thp_settings_set(0,0,&setting)},1);
+    assert_eq!(read(&mut opts),1);
     let points=f.vertices.map(|p|[p.x,p.y,p.z,1.]);
     assert_eq!(unsafe{
         verify_residual(programs.as_ptr(),points.as_ptr(),f.triangles.as_ptr().cast(),changes.as_ptr(),
-            tick,d.pose_generation,d.collider_generation,d.hair.sim,d.topology_generation)
+            tick,d.pose_generation,d.collider_generation,d.hair.sim,d.topology_generation,settings::thp_settings_guide_v1,toggle)
     },0);
 }

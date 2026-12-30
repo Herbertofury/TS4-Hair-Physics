@@ -1,0 +1,114 @@
+#include "../guide_gpu.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+using namespace ts4hp::gpu;
+using SRV=ID3D11ShaderResourceView;
+using CB=ID3D11Buffer;
+namespace {
+struct Stream {
+    ComPtr<CB> data;
+    ComPtr<SRV> srv;
+    bool make(ID3D11Device *d,UINT n,bool words=false){
+        D3D11_BUFFER_DESC b{};b.ByteWidth=n*(words?4:16);b.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SHADER_RESOURCE_VIEW_DESC v{};v.ViewDimension=D3D11_SRV_DIMENSION_BUFFER;
+        v.Format=words?DXGI_FORMAT_R32_UINT:DXGI_FORMAT_R32G32B32A32_FLOAT;
+        v.Buffer.NumElements=n;
+        return SUCCEEDED(d->CreateBuffer(&b,nullptr,&data)) &&
+               SUCCEEDED(d->CreateShaderResourceView(data.Get(),&v,&srv));
+    }
+};
+struct Readback {
+    ComPtr<CB> storage;
+    bool get(ID3D11DeviceContext *c,SRV *srv,void *dest,u32 bytes){
+        ComPtr<ID3D11Resource> resource;srv->GetResource(&resource);
+        if(!storage){
+            D3D11_BUFFER_DESC b{};b.ByteWidth=bytes;b.Usage=D3D11_USAGE_STAGING;
+            b.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+            ComPtr<ID3D11Device> d;c->GetDevice(&d);
+            if(FAILED(d->CreateBuffer(&b,nullptr,&storage)))return false;
+        }
+        c->CopyResource(storage.Get(),resource.Get());
+        D3D11_MAPPED_SUBRESOURCE read{};
+        if(FAILED(c->Map(storage.Get(),0,D3D11_MAP_READ,0,&read)))return false;
+        std::memcpy(dest,read.pData,bytes);c->Unmap(storage.Get(),0);
+        return true;
+    }
+};
+#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"case %u failure line %d: %s\n",ordinal,__LINE__,#x);return __LINE__;}}while(false)
+}
+extern "C" __declspec(dllexport) int check_mesh(u32 ordinal,u32 vertices,u32 triangles,u32 nodes,u32 chains,
+    const float *positions,const u32 *indices,const u32 *vertex,const u32 *guide,const u32 *binding,const u32 *links)try{
+    ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> immediate;
+    CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
+        D3D11_SDK_VERSION,&device,nullptr,&immediate)));
+    ComPtr<ID3D11DeviceContext1> c;
+    CHECK(SUCCEEDED(immediate.As(&c)));
+    GuideMesh mesh{vertices,triangles,nodes,chains,indices,vertex,guide,binding,links};
+    GuideGpu solver;
+    CHECK(solver.prepare(c.Get(),17,18,19,72,mesh,1));
+    Stream pose,guard,axes;
+    CHECK(pose.make(device.Get(),vertices)&&guard.make(device.Get(),16,true)&&axes.make(device.Get(),2*vertices));
+    std::vector<float> basis(vertices*8),native(positions,positions+4*vertices),deltas(vertices*12);
+    for(u32 i=0;i<vertices;++i){basis[i*8]=1;basis[i*8+5]=1;}
+    c->UpdateSubresource(axes.data.Get(),0,nullptr,basis.data(),0,0);
+    Readback status,readback;
+    float capsule[]={-.5f,0,0,.01f,.5f,0,0,0,-.5f,0,0,0,.5f,0,0,0};
+    GuideFrame request{};
+    request.complete_colliders=request.all_passes_verified=request.empty_compute_slots=true;
+    request.options.gravity=0;
+    request.count=1;request.capsules=capsule;
+    float peak=0,residual=0;
+    u32 max_moved=0;
+    for(u32 t=0;t<=240;++t){
+        const auto tick=t+1;
+        request.reset=t==0;
+        request.stamp={17,tick,tick,tick,18,19,tick,tick,tick,vertices,72};
+        const float time=std::min(float(t)/12.f,1.f);
+        const float dx=.01f*time*time*(3-2*time);
+        for(u32 i=0;i<vertices;++i)native[i*4]=positions[i*4]+dx;
+        u32 data[16]={0,tick,0,vertices};
+        std::memcpy(data+4,&request.stamp,48);
+        c->UpdateSubresource(pose.data.Get(),0,nullptr,native.data(),0,0);
+        c->UpdateSubresource(guard.data.Get(),0,nullptr,data,0,0);
+        Output input{pose.srv.Get(),guard.srv.Get(),vertices,0,tick,tick,tick,axes.srv.Get(),c.Get(),17,18,19,tick};
+        Correction out;
+        if(!t){
+            auto wrong=input;wrong.context=nullptr;
+            CHECK(!solver.step(wrong,request,out));
+            wrong=input;++wrong.tick;CHECK(!solver.step(wrong,request,out));
+            wrong=input;++wrong.palette;CHECK(!solver.step(wrong,request,out));
+            wrong=input;++wrong.topology;CHECK(!solver.step(wrong,request,out));
+            wrong=input;++wrong.owner;CHECK(!solver.step(wrong,request,out));
+        }
+        CHECK(solver.step(input,request,out));
+        Correction other;
+        CHECK(!solver.step(input,request,other)&&!other.guard);
+        u32 words[21]{};
+        CHECK(status.get(c.Get(),out.guard,words,sizeof(words)));
+        if(words[0])std::fprintf(stderr,"ordinal=%u step=%u error=0x%x\n",ordinal,t,words[0]);
+        CHECK(!words[0]&&!std::memcmp(words+1,&request.stamp,80));
+        CHECK(readback.get(c.Get(),out.deltas,deltas.data(),vertices*48));
+        u32 moved=0;
+        float max_delta=0;
+        for(u32 i=0;i<vertices;++i){
+            auto *v=&deltas[12*i];
+            for(u32 j=0;j<12;++j){
+                CHECK(std::isfinite(v[j]));
+                if(!binding[4*i+3]||!t||j%4==3)CHECK(v[j]==0);
+                CHECK(v[j]==deltas[links[i]*12+j]||j>=3);
+            }
+            moved+=v[0]!=0||v[1]!=0||v[2]!=0;
+            max_delta=std::max(max_delta,std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]));
+        }
+        max_moved=std::max(max_moved,moved);
+        peak=std::max(peak,max_delta);residual=max_delta;
+    }
+    std::printf("GUIDE ordinal=%u peak=%.9g residual=%.9g max_moved=%u\n",ordinal,peak,residual,max_moved);
+    std::fflush(stdout);
+    CHECK(max_moved>0 && peak>0 && peak<=.02f && residual<=std::min(.001f,peak*.1f));
+    return 0;
+}catch(...){return -1;}

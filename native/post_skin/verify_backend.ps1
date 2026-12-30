@@ -30,7 +30,7 @@ if($Precomp){
 }
 foreach($name in @('CMakeLists.txt','dx11_backend.cpp','dx11_backend.hpp','post_skin.hlsl','backend_tests.cpp',
     'dx11_backend_cas_tests.hpp','rust_warp.rs','verify_backend.ps1','stage_catalog.hpp','pose_contract.hpp',
-    'cas_shaders/contract.hpp','cas_shaders/cas.hlsl','cas_shaders/CMakeLists.txt','cas_shaders/verify.rs')){
+    '../dx11/current_pose.hpp','cas_shaders/contract.hpp','cas_shaders/cas.hlsl','cas_shaders/CMakeLists.txt','cas_shaders/verify.rs')){
     $files+= Join-Path $source $name
 }
 $files+=@(Get-ChildItem -LiteralPath (Join-Path $source '../../rust/src') -File -Filter '*.rs' | Sort-Object Name | ForEach-Object FullName)
@@ -55,7 +55,10 @@ foreach($name in @('dx11_backend_tests.exe','ts4hp_dx11_backend.lib','dx11_rust_
     $binaries+= Join-Path $release $name
 }
 $stages=@(658,900,902,931,933,967,992)
-foreach($id in $stages){$binaries+=Join-Path $Build "cas_shaders/cas_$id.hpp"}
+foreach($id in $stages){
+    $binaries+=Join-Path $Build "cas_shaders/cas_$id.hpp"
+    $binaries+=Join-Path $Build "guarded_$id.hpp"
+}
 $binaries+=Join-Path $Build 'ts4hp_post_skin.hpp'
 if($Precomp){
     $runner=Join-Path $release 'verify_cas.exe'
@@ -77,6 +80,11 @@ if($Precomp){
         foreach($mode in @('immediate','deferred')){
             if(@($cas | Where-Object {$_ -eq "VS$id $mode displaced=1 restored=b0,b2,b3,b4,b5 issued=1 controls=1 PASS"}).Count -ne 1){
                 throw "Missing $mode result for VS$id"
+            }
+            foreach($case in @('accepted','rejected-status','rejected-tick')){
+                if(@($cas | Where-Object {$_ -eq "VS$id $mode GPU $case restored=t2,b6 issued=1 controls=1 PASS"}).Count -ne 1){
+                    throw "Missing $mode GPU $case for VS$id"
+                }
             }
         }
     }

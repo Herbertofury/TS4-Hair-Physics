@@ -51,7 +51,7 @@ bool valid(const Input &r,ID3D11Device *d,UINT role,UINT bytes){
     if(r.ranged)return !((r.offset|r.bytes)%256) && r.bytes<=65536;
     return !r.offset && b.ByteWidth==r.bytes;
 }
-bool immediate_matches(const Frame &r){
+bool immediate_matches(const Frame &r,bool axes=false){
     auto *c=r.contract.context;
     ComPtr<ID3D11InputLayout> ia;ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11ComputeShader> cs;ComPtr<ID3D11Predicate> pred;
@@ -63,9 +63,11 @@ bool immediate_matches(const Frame &r){
         ComPtr<ID3D11ShaderResourceView> srv;c->CSGetShaderResources(i,1,&srv);
         if(srv)return false;
         if(i<3){ComPtr<ID3D11Buffer> cb;c->CSGetConstantBuffers(i,1,&cb);if(cb)return false;}
+        if(i<2 || (axes && i==2)){
+            ComPtr<ID3D11UnorderedAccessView> uav;c->CSGetUnorderedAccessViews(i,1,&uav);
+            if(uav)return false;
+        }
         if(i>=2)continue;
-        ComPtr<ID3D11UnorderedAccessView> uav;c->CSGetUnorderedAccessViews(i,1,&uav);
-        if(uav)return false;
         const auto &input=i?r.morph:r.base;
         ComPtr<ID3D11Buffer> vb;UINT stride{},offset{};
         c->IAGetVertexBuffers(i,1,&vb,&stride,&offset);
@@ -142,9 +144,9 @@ bool CurrentPose::prepare(const Contract &key,const D3D11_INPUT_ELEMENT_DESC *ia
     if(FAILED(d->CreateComputeShader(current_skin,sizeof(current_skin),nullptr,&first)) ||
        FAILED(d->CreateComputeShader(current_seal,sizeof(current_seal),nullptr,&second)))return false;
     ComPtr<ID3D11Buffer> data[4],params;
-    ComPtr<ID3D11ShaderResourceView> in[4],out[2];
-    ComPtr<ID3D11UnorderedAccessView> uav[2];
-    D3D11_BUFFER_DESC cb{};cb.ByteWidth=80;cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    ComPtr<ID3D11ShaderResourceView> in[4],out[3];
+    ComPtr<ID3D11UnorderedAccessView> uav[3];
+    D3D11_BUFFER_DESC cb{};cb.ByteWidth=96;cb.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     const UINT n=vertices+nroots+180;
     if(FAILED(d->CreateBuffer(&cb,nullptr,&params)) ||
        !make_input(d.Get(),vertices*36,DXGI_FORMAT_R32_TYPELESS,0,nullptr,&data[0],&in[0]) ||
@@ -153,9 +155,11 @@ bool CurrentPose::prepare(const Contract &key,const D3D11_INPUT_ELEMENT_DESC *ia
        !make_input(d.Get(),nroots*4,DXGI_FORMAT_R32_UINT,nroots,roots,&data[3],&in[3]) ||
        !make_output(d.Get(),n*16,n,DXGI_FORMAT_R32G32B32A32_FLOAT,&uav[0],&out[0]) ||
        !make_output(d.Get(),64,16,DXGI_FORMAT_R32_UINT,&uav[1],&out[1]))return false;
+    if((vs==933 || vs==992) &&
+       !make_output(d.Get(),32*vertices,2*vertices,DXGI_FORMAT_R32G32B32A32_FLOAT,&uav[2],&out[2]))return false;
     device_.Swap(d);shader_.Swap(first);finalize_.Swap(second);constants_.Swap(params);
     for(int i=0;i<4;++i){data_[i].Swap(data[i]);inputs_[i].Swap(in[i]);}
-    for(int i=0;i<2;++i){outputs_[i].Swap(out[i]);targets_[i].Swap(uav[i]);}
+    for(int i=0;i<3;++i){outputs_[i].Swap(out[i]);targets_[i].Swap(uav[i]);}
     key_=key;used_=mask;vertices_=vertices;roots_=nroots;
     return true;
 }
@@ -175,7 +179,8 @@ bool CurrentPose::dispatch(const Frame &r,const Frame &q,Output &out) noexcept {
        FAILED(device_->GetDeviceRemovedReason()))return false;
     auto *c=key_.context;
     if(emulated_ && (!confirmed_range(r.object,r.serial) || !confirmed_range(r.scales,r.serial)))return false;
-    if(c->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE && !immediate_matches(r))return false;
+    const bool axes=targets_[2].Get()!=nullptr;
+    if(c->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE && !immediate_matches(r,axes))return false;
     last_draw_=r.draw;last_serial_=r.serial;last_frame_=r.frame;last_pose_=r.pose;
     for(UINT i=0;i<2;++i){
         const auto &stream=i?r.morph:r.base;
@@ -185,7 +190,7 @@ bool CurrentPose::dispatch(const Frame &r,const Frame &q,Output &out) noexcept {
     const u32 packet[]={vertices_,roots_,palette_start_,row_count_,u32(used_),u32(used_>>32),u32(r.draw),u32(r.draw>>32),
         u32(key_.owner),u32(key_.owner>>32),u32(r.tick),u32(r.tick>>32),
         u32(r.frame),u32(r.frame>>32),u32(r.pose),u32(r.pose>>32),
-        u32(key_.topology),u32(key_.topology>>32),u32(key_.palette),u32(key_.palette>>32)};
+        u32(key_.topology),u32(key_.topology>>32),u32(key_.palette),u32(key_.palette>>32),u32(axes),0,0,0};
     c->UpdateSubresource(constants_.Get(),0,nullptr,packet,0,0);
     for(UINT i=0;i<2;++i){
         const auto &b=i?r.scales:r.object;
@@ -195,26 +200,27 @@ bool CurrentPose::dispatch(const Frame &r,const Frame &q,Output &out) noexcept {
     }
     c->CSSetConstantBuffers(2,1,constants_.GetAddressOf());
     ID3D11ShaderResourceView *inputs[]={inputs_[0].Get(),inputs_[1].Get(),inputs_[2].Get(),inputs_[3].Get()};
-    ID3D11UnorderedAccessView *targets[]={targets_[0].Get(),targets_[1].Get()};
+    ID3D11UnorderedAccessView *targets[]={targets_[0].Get(),targets_[1].Get(),targets_[2].Get()};
     const UINT clear[4]{};
     c->ClearUnorderedAccessViewUint(targets[1],clear);
     c->CSSetShaderResources(0,4,inputs);
-    c->CSSetUnorderedAccessViews(0,2,targets,nullptr);
+    c->CSSetUnorderedAccessViews(0,axes?3:2,targets,nullptr);
     c->CSSetShader(shader_.Get(),nullptr,0);
     const UINT groups=(vertices_+roots_+180+63)/64;
     c->Dispatch(groups,1,1);
     c->CSSetShader(finalize_.Get(),nullptr,0);
     c->Dispatch(groups,1,1);
     ID3D11ShaderResourceView *none_in[4]{};
-    ID3D11UnorderedAccessView *none_out[2]{};
+    ID3D11UnorderedAccessView *none_out[3]{};
     ID3D11Buffer *none_cb[3]{};
     c->CSSetShader(nullptr,nullptr,0);
-    c->CSSetUnorderedAccessViews(0,2,none_out,nullptr);
+    c->CSSetUnorderedAccessViews(0,axes?3:2,none_out,nullptr);
     c->CSSetShaderResources(0,4,none_in);
     c->CSSetConstantBuffers(0,3,none_cb);
     if(FAILED(device_->GetDeviceRemovedReason())){disabled_=true;return false;}
     submitted_=r;
-    out={outputs_[0].Get(),outputs_[1].Get(),vertices_,roots_,r.draw,r.frame,r.pose};
+    out={outputs_[0].Get(),outputs_[1].Get(),vertices_,roots_,r.draw,r.frame,r.pose,outputs_[2].Get(),
+         key_.context,key_.owner,key_.topology,key_.palette,r.tick};
     return true;
 }
 bool CurrentPose::prepare_correction(u32 required) noexcept {
