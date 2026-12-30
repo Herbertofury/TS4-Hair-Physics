@@ -6,6 +6,7 @@ local sources with test palette numbering. No game launch or exported meshes.
 import argparse
 import struct
 import qa_cc_catalog as cc_catalog
+import packed_identity
 import pack_live_catalog as catalog_packer
 from contextlib import ExitStack
 from pathlib import Path
@@ -186,7 +187,7 @@ def execute(args, locks):
                baseline["catalog_sha256"] == source_pin(ea.CATALOG).hex(),
                "Different game or catalog revision")
     sources = [Path(__file__), Path(gpu.__file__), Path(ea.__file__), Path(cc.__file__),
-               Path(cc_catalog.__file__), Path(catalog_packer.__file__)]
+               Path(cc_catalog.__file__), Path(catalog_packer.__file__), Path(packed_identity.__file__)]
     sources.extend(root / item for item in [
         "rust/src/profile_bridge.rs", "rust/src/gpu_stream_test.rs", "include/hair/profile_bridge.h",
         "native/dx11/guide_warp/tests.cpp", "native/dx11/engine_api.hpp",

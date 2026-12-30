@@ -335,7 +335,7 @@ impl<'a> View<'a> {
         let morph = b.array::<u8>(d.morph, n * 16)?;
         need(ib.len() == p.indices as usize * 2 && vb.len() == n * 36 && morph.len() == n * 16)?;
         let entry = catalog
-            .lookup(sha256(ib).map_err(|_| ())?, p.indices as u32, n as u32)
+            .lookup_stream(sha256(ib).map_err(|_| ())?, p.indices as u32, n as u32, vb)
             .ok_or(())?;
         let prepared = Prepared::new(src.asset, &entry, src.raw, vb).map_err(|_| ())?;
         src.rig.bind_palette(prepared.geometry()).map_err(|_| ())?;

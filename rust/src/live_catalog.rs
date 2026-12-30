@@ -85,6 +85,7 @@ fn fixed<const N: usize>(row: &[u8], i: usize) -> [u8; N] {
 
 #[derive(Debug)]
 pub struct Catalog<'a> {
+    packed: bool,
     rows: &'a [u8],
 }
 #[derive(Debug, Clone, Copy)]
@@ -113,15 +114,54 @@ pub struct Binding {
     index_count: u32,
 }
 
+fn stream_key(index: Digest, vb: &[u8]) -> Result<Digest, Error> {
+    if vb.is_empty() || vb.len() % 36 != 0 || vb.len() / 36 > 250_000 {
+        return Err(Error::Extent);
+    }
+    let mut packed = Vec::with_capacity(vb.len() / 36 * 8);
+    for v in vb.chunks_exact(36) {
+        packed.extend_from_slice(&v[..6]);
+    }
+    let mut key = [0u8; 96];
+    key[..32].copy_from_slice(&index);
+    key[32..64].copy_from_slice(&sha256(&packed)?);
+    packed.clear();
+    let mut labels = [0u8; 60];
+    let mut next = 1;
+    for v in vb.chunks_exact(36) {
+        let mut total = 0u16;
+        for i in 0..4 {
+            let joint = v[20 + i] as usize;
+            if joint >= 60 {
+                return Err(Error::Palette);
+            }
+            let w = v[24 + i];
+            if w != 0 && labels[joint] == 0 {
+                labels[joint] = next;
+                next += 1;
+            }
+            packed.push(if w == 0 { 0 } else { labels[joint] });
+            packed.push(w);
+            total += u16::from(w);
+        }
+        if !(250..=260).contains(&total) {
+            return Err(Error::Weights);
+        }
+    }
+    key[64..].copy_from_slice(&sha256(&packed)?);
+    sha256(&key)
+}
+
 impl<'a> Catalog<'a> {
     pub fn open(
         bytes: &'a [u8],
         game_sha256: Digest,
         content_sha256: Digest,
     ) -> Result<Self, Error> {
+        let packed = bytes.starts_with(b"THPCC002");
         if bytes.len() < HEADER
-            || !matches!(&bytes[..8], b"THPEA001" | b"THPCC001")
-            || u32_at(bytes, 8) != 1
+            || (!packed && !matches!(&bytes[..8], b"THPEA001" | b"THPCC001"))
+            || u32_at(bytes, 8) != if packed { 2 } else { 1 }
             || u32_at(bytes, 12) != ROW as u32
             || u32_at(bytes, 20) != 2
         {
@@ -151,7 +191,7 @@ impl<'a> Catalog<'a> {
             previous = key;
             Entry::decode(row)?;
         }
-        Ok(Self { rows })
+        Ok(Self { rows, packed })
     }
 
     pub fn len(&self) -> usize {
@@ -169,6 +209,33 @@ impl<'a> Catalog<'a> {
         index_count: u32,
         vertices: u32,
     ) -> Option<Entry<'a>> {
+        if self.packed {
+            return None;
+        }
+        self.find(index_sha256, index_count, vertices)
+    }
+
+    /// Worker-only. V2 custom catalogs require the exact packed bind positions
+    /// and ordered weights. A miss never retries the weaker index-only lookup.
+    pub fn lookup_stream(
+        &self,
+        index_sha256: Digest,
+        index_count: u32,
+        vertices: u32,
+        vb0: &[u8],
+    ) -> Option<Entry<'a>> {
+        if !(1..=250_000).contains(&vertices) || vb0.len() != vertices as usize * 36 {
+            return None;
+        }
+        let key = if self.packed {
+            stream_key(index_sha256, vb0).ok()?
+        } else {
+            index_sha256
+        };
+        self.find(key, index_count, vertices)
+    }
+
+    fn find(&self, index_sha256: Digest, index_count: u32, vertices: u32) -> Option<Entry<'a>> {
         let (mut lo, mut hi) = (0, self.len());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
@@ -465,6 +532,59 @@ mod tests {
         v[20] = 60;
         assert_eq!(entry.bind(&v, pattern).unwrap_err(), Error::Palette);
     }
+    #[test]
+    fn packed_keys_resolve_equal_topology_and_reject_mismatched_streams() {
+        let (mut bytes, v, _) = fixture();
+        let mut other = v.clone();
+        other[36] = 1;
+        let index = [7; 32];
+        let build = |data: &[u8], id: u64| {
+            let mut row = bytes[HEADER..].to_vec();
+            row[..32].copy_from_slice(&stream_key(index, data).unwrap());
+            row[136..144].copy_from_slice(&id.to_le_bytes());
+            row
+        };
+        let mut rows = [build(&v, 22), build(&other, 23)];
+        rows.sort();
+        bytes.truncate(HEADER);
+        bytes.extend(rows.concat());
+        bytes[..8].copy_from_slice(b"THPCC002");
+        bytes[8..12].copy_from_slice(&2u32.to_le_bytes());
+        bytes[16..20].copy_from_slice(&2u32.to_le_bytes());
+        let digest = sha256(&bytes[HEADER..]).unwrap();
+        bytes[88..120].copy_from_slice(&digest);
+        let catalog = Catalog::open(&bytes, [1; 32], [2; 32]).unwrap();
+        assert!(catalog.lookup(index, 3, 3).is_none());
+        for (stream, id) in [(&v, 22), (&other, 23)] {
+            assert_eq!(
+                catalog
+                    .lookup_stream(index, 3, 3, stream)
+                    .unwrap()
+                    .mesh
+                    .instance,
+                id
+            );
+        }
+        let mut remapped = v.clone();
+        remapped[20] = 8;
+        remapped[92] = 8;
+        assert_eq!(
+            catalog
+                .lookup_stream(index, 3, 3, &remapped)
+                .unwrap()
+                .mesh
+                .instance,
+            22
+        );
+        for i in [0, 24, 56, 72] {
+            let mut changed = v.clone();
+            changed[i] ^= 1;
+            assert!(catalog.lookup_stream(index, 3, 3, &changed).is_none());
+        }
+        assert!(catalog.lookup_stream(index, 3, 3, &v[1..]).is_none());
+        assert!(catalog.lookup_stream([9; 32], 3, 3, &v).is_none());
+    }
+
     #[test]
     fn wrong_build_stale_inventory_duplicates_and_corruption_fail_closed() {
         let (mut data, _, _) = fixture();

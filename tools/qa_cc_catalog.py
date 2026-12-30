@@ -10,6 +10,7 @@ import hashlib
 import struct
 
 import pack_live_catalog as packing
+from packed_identity import signature
 import qa_style_cc as cc
 from qa_style_fixtures import require
 
@@ -25,10 +26,23 @@ def build(game_sha, pairs):
     refs = defaultdict(list)
     excluded = set()
     signatures = Counter()
+    incomplete = set()
+    candidate_keys = {key(geo) for _,geo in pairs}
+    indices = {packing.geom_info(geo[24:])["dx16_sha256"] for _,geo in pairs}
+    keyed = {}
     for code in sorted(providers):
         if code.startswith("015A1849:"):
-            info = packing.geom_info(cc.resolve(sources, providers, code))
-            signatures[info["dx16_sha256"]] += 1
+            data = cc.resolve(sources, providers, code)
+            index = packing.geom_info(data)["dx16_sha256"]
+            if index in indices:
+                try:
+                    _, weights, combined = signature(data, bytes.fromhex(index))
+                except ValueError:
+                    incomplete.add(index)
+                else:
+                    signatures[combined] += 1
+                    if code in candidate_keys:
+                        keyed[code] = weights, combined
         elif code.startswith("034AEECB:"):
             raw = cc.resolve(sources, providers, code)
             part = casp.inspect(raw)
@@ -51,16 +65,20 @@ def build(game_sha, pairs):
         require(gk in cc.full_hair(desc, regions), "Unverified full-hair geometry")
         data = geo[24:]
         info = {k: str(v) for k, v in packing.geom_info(data).items()}
-        require(signatures[info["dx16_sha256"]] == 1, "Ambiguous custom geometry")
+        require(info["dx16_sha256"] not in incomplete and gk in keyed, "Incomplete collision bucket")
+        weights, combined = keyed[gk]
+        require(signatures[combined] == 1, "Ambiguous custom geometry")
         links = [r for r in refs[gk] if r[1] == 0]
         require(sum(r[0] == pk for r in links) == 1, "Missing or duplicate CASP link")
         packed = packing.pack(dict(info, tgi=gk), data, links)
+        require(packed[64:96] == weights, "Palette-label disagreement")
+        packed = combined + packed[32:]
         require(unique.setdefault(gk, packed) == packed, "Conflicting CC recolor")
 
     rows = sorted(unique.values())
     require(rows and all(a[:32] < b[:32] for a, b in zip(rows, rows[1:])), "Repeated index")
     body = b"".join(rows)
     digest = packing.digest(body)
-    content = packing.digest(b"THP-CC-test-v1" + bytes.fromhex(cc.FIXTURE_SHA) + digest)
-    return packing.HEADER.pack(b"THPCC001", packing.VERSION, packing.ROW.size, len(rows), 2,
+    content = packing.digest(b"THP-CC-test-v2" + bytes.fromhex(cc.FIXTURE_SHA) + digest)
+    return packing.HEADER.pack(b"THPCC002", 2, packing.ROW.size, len(rows), 2,
                                bytes.fromhex(game_sha), content, digest) + body

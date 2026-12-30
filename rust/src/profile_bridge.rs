@@ -348,10 +348,11 @@ unsafe fn prepare(src: *const Input, out: *mut u64) -> Result<Owned> {
             hash(&packed)?
         };
         let entry = catalog
-            .lookup(
+            .lookup_stream(
                 index_digest,
                 3 * g.triangles.len() as u32,
                 g.positions.len() as u32,
+                vb,
             )
             .ok_or(Error::Asset)?;
         if entry.mesh != key
@@ -766,7 +767,7 @@ mod tests {
                     assert!((120..=64 * 1024 * 1024).contains(&n) && n <= stream.len() - 4);
                     let custom = stream[4..4 + n].to_vec();
                     stream.drain(..4 + n);
-                    assert_eq!(&custom[..8], b"THPCC001");
+                    assert_eq!(&custom[..8], b"THPCC002");
                     assert_eq!(
                         hex(hash(&custom).unwrap()),
                         env::var("THP_CC_CATALOG_SHA256").unwrap()
@@ -895,6 +896,12 @@ mod tests {
             let mut next = 0u8;
             for (i, source) in g.skin.iter().enumerate() {
                 let vertex = &mut vb[i * 36..][..36];
+                let [x, y, z] = g.positions[i];
+                for (k, value) in [x, -z, y].iter().enumerate() {
+                    let fixed = (value * 8192f32).round_ties_even();
+                    assert!(fixed.abs() <= 32767.);
+                    vertex[2 * k..2 * k + 2].copy_from_slice(&(fixed as i16).to_le_bytes());
+                }
                 for j in 0..4 {
                     let w = source.weights[j];
                     if w == 0. {
