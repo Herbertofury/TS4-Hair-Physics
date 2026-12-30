@@ -141,7 +141,7 @@ bool GuideGpu::prepare(ID3D11DeviceContext1 *context,u64 owner,u64 topology,u64 
            !b.status.make(d,21,u,nullptr,true)||!constant(d,sizeof(Stamp),&b.stamp))return false;
     }
 #define BUILD(field,name) if(FAILED(d->CreateComputeShader(name,sizeof(name),nullptr,&p->field)))return false
-    const u32 group_size=longest>48?16:64;
+    const u32 group_size=longest>32?16:64;
     p->solve_groups=(m.chains+group_size-1)/group_size;
     if(longest<=32){BUILD(solve,small_cs);}
     else if(longest<=48){BUILD(solve,medium_cs);}

@@ -156,6 +156,45 @@ int run_case(const ts4hp::EngineApi *api,u32 ordinal,u32 vertices,u32 triangles,
     std::printf("GUIDE ordinal=%u peak=%.9g residual=%.9g max_moved=%u\n",ordinal,peak,residual,max_moved);
     std::fflush(stdout);
     CHECK(max_moved>0 && peak>0 && peak<=.02f && residual<=std::min(.001f,peak*.1f));
+    // Repeat the onset with 1/8192 m position packing and gravity.
+    // Narrow alpha cards can become zero-width along an indexed edge.
+    std::vector<std::array<u32,2>> collapsed;
+    for(u32 i=0;i<vertices;++i)for(u32 j=0;j<3;++j)
+        native[4*i+j]=std::nearbyint(positions[4*i+j]*8192.f)/8192.f;
+    for(u32 i=0;i<triangles;++i)for(u32 j=0;j<3;++j){
+        auto a=indices[3*i+j],b=indices[3*i+(j+1)%3];
+        if(native[4*a]==native[4*b] && native[4*a+1]==native[4*b+1] && native[4*a+2]==native[4*b+2])
+            collapsed.push_back({a,b});
+    }
+    request.options.gravity=9.81f;
+    u32 moving=0;
+    for(u32 t=0;t<4;++t){
+        const u32 tick=242+t;
+        request.reset=!t;
+        request.stamp={17,tick,tick,tick,18,19,tick,tick,tick,vertices,72};
+        for(u32 i=0;i<vertices;++i)native[4*i]=std::nearbyint(positions[4*i]*8192.f)/8192.f+.00075f*t;
+        u32 data[16]={0,tick,0,vertices};
+        std::memcpy(data+4,&request.stamp,48);
+        c->UpdateSubresource(pose.data.Get(),0,nullptr,native.data(),0,0);
+        c->UpdateSubresource(guard.data.Get(),0,nullptr,data,0,0);
+        Output p{pose.srv.Get(),guard.srv.Get(),vertices,0,tick,tick,tick,axes.srv.Get(),c.Get(),17,18,19,tick};
+        Correction result;
+        CHECK(solver.step(p,request,result));
+        u32 words[21]{};
+        CHECK(status.get(c.Get(),result.guard,words,sizeof(words)));
+        if(words[0])std::fprintf(stderr,"packed ordinal=%u step=%u error=0x%x\n",ordinal,t,words[0]);
+        CHECK(!words[0]&&!std::memcmp(words+1,&request.stamp,80));
+        CHECK(readback.get(c.Get(),result.deltas,deltas.data(),vertices*48));
+        for(const auto &edge:collapsed)for(u32 j=0;j<3;++j)
+            CHECK(deltas[edge[0]*12+j]==deltas[edge[1]*12+j]);
+        for(u32 i=0;i<vertices;++i){
+            const auto *v=&deltas[12*i];
+            if(v[0] || v[1] || v[2]){CHECK(t && binding[4*i+3]);++moving;}
+        }
+    }
+    CHECK(moving);
+    std::printf("PACKED ordinal=%u collapsed=%zu steps=4 moving=%u\n",ordinal,collapsed.size(),moving);
+    std::fflush(stdout);
     return 0;
 }catch(...){return -1;}
 }

@@ -83,6 +83,14 @@ def parse_cases(stdout):
 
 def verify_results(stdout, rows, pins):
     mode = b"engine_v1" if pins else b"standalone"
+    packed = re.findall(rb"^PACKED ordinal=(\d+) collapsed=(\d+) steps=4 moving=(\d+)\r?$",
+                        stdout, re.MULTILINE)
+    ea.require(len(packed) == 12, "Missing packed motion controls")
+    for case, (index, collapsed, moved) in zip(rows, packed):
+        ea.require(case["ordinal"] == int(index) and int(collapsed) <= 3 * case["triangles"]
+                   and 0 < int(moved) <= case["vertices"] * 3, "Invalid packed motion coverage")
+        case.update(packed_steps=4, collapsed_edges=int(collapsed),
+                    packed_moving_vertex_samples=int(moved))
     paths = PATH.findall(stdout)
     values = MEASURE.findall(stdout)
     ea.require(len(paths) == len(values) == len(rows) == 12, "Missing WARP measurements")

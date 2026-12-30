@@ -81,7 +81,7 @@ float3 contactNormal(float3 prev,float3 a,float3 b) {
 }
 // Keep per-group register demand under the SM5 compiler recommendation.
 // No chain truncation. The host selects the matching dispatch dimensions.
-#if THP_GUIDE_CAPACITY > 56
+#if THP_GUIDE_CAPACITY > 32
 [numthreads(16,1,1)]
 #else
 [numthreads(64,1,1)]
@@ -121,15 +121,26 @@ void main(uint3 threadID : SV_DispatchThreadID) {
     float3 lambda[MAX_NODES];  // bend, shape, torsion
     float3 origin=0, firstMoment=0;
     float arc=0, secondMoment=0;
-    [loop] for(uint i=0;i<n;++i) {
+    // Quantization can collapse consecutive guide sites to exactly one
+    // native point. Integrate the surviving spans, then scatter to every
+    // original slot. No epsilon welding or changes to mesh connectivity.
+    uint sites[MAX_NODES];
+    uint originalCount=n;
+    n=0;
+    float3 priorPoint=0;
+    [loop] for(uint i=0;i<originalCount;++i) {
         uint v=nodeVertex[base+i];
         if(v>=dims.x) { fail(4); return; }
         float4 p=posed[v];
         if(!valid3(p.xyz) || p.w!=1) { fail(4); return; }
         if(i==0) origin=p.xyz;
-        rest[i]=p.xyz-origin;
-        if(i>0) {
-            float3 a=rest[i-1], b=rest[i];
+        if(i>0 && all(p.xyz==priorPoint)) continue;
+        priorPoint=p.xyz;
+        sites[n]=base+i;
+        rest[n]=p.xyz-origin;
+        ++n;
+        if(n>1) {
+            float3 a=rest[n-2], b=rest[n-1];
             float ds=length(b-a);
             if(ds<=EPS) { fail(16); return; }
             firstMoment+=(a+b)*(.5*ds);
@@ -137,8 +148,8 @@ void main(uint3 threadID : SV_DispatchThreadID) {
             arc+=ds;
         }
     }
-    if(dims.w!=0 || tune.x==0) {
-        [loop] for(uint r=0;r<n;++r) {
+    if(dims.w!=0 || tune.x==0 || n==1) {
+        [loop] for(uint r=0;r<originalCount;++r) {
             uint dst=3*(base+r);
             float4 p=posed[nodeVertex[base+r]];
             next[dst]=p; next[dst+1]=p; next[dst+2]=0;
@@ -173,7 +184,7 @@ void main(uint3 threadID : SV_DispatchThreadID) {
     float along=0;
 
     [loop] for(uint j=0;j<n;++j) {
-        uint src=3*(base+j);
+        uint src=3*sites[j];
         float4 native=history[src], solved=history[src+1], velocity=history[src+2];
         if(!valid3(native.xyz)||!valid3(solved.xyz)||!valid3(velocity.xyz)||
            native.w!=1||solved.w!=1||velocity.w!=0||
@@ -207,7 +218,7 @@ void main(uint3 threadID : SV_DispatchThreadID) {
         float3 torque=0, r0=0, u0=relative+gravity;
         float moment=0;
         [loop] for(uint k=1;k<n;++k) {
-            float3 q=history[3*(base+k)+1].xyz-priorOrigin;
+            float3 q=history[3*sites[k]+1].xyz-priorOrigin;
             float3 v=x[k]-q;
             float ds=metrics[k-1].x;
             torque+=(cross(r0,2*u0+v)+cross(q,u0+2*v))*(ds/6);
@@ -222,7 +233,7 @@ void main(uint3 threadID : SV_DispatchThreadID) {
         if(angle>=1e-3) { s=sin(angle)/angle; c=(1-cos(angle))/(angle*angle); }
         float coherence=1/(1+.12*bend+.15*(1-straight));
         [loop] for(uint t=1;t<n;++t) {
-            float3 old=history[3*(base+t)+1].xyz-priorOrigin;
+            float3 old=history[3*sites[t]+1].xyz-priorOrigin;
             float3 tangent=cross(rotation,old);
             x[t]=lerp(x[t],old+s*tangent+c*cross(rotation,tangent),coherence);
         }
@@ -280,7 +291,7 @@ void main(uint3 threadID : SV_DispatchThreadID) {
                 float3 closest=lerp(c,d,segmentU(x[k],c,d));
                 float3 diff=x[k]-closest;
                 if(len2(diff)<separation*separation){
-                    float3 prev=history[3*(base+k)+1].xyz;
+                    float3 prev=history[3*sites[k]+1].xyz;
                     float3 normal=contactNormal(prev,a.xyz,b.xyz);
                     float reach=max(dot(c,normal),dot(d,normal))+separation;
                     float push=max(0,reach-dot(x[k],normal));
@@ -291,7 +302,7 @@ void main(uint3 threadID : SV_DispatchThreadID) {
     }
 
     [loop] for(uint p0=0;p0<n;++p0) {
-        uint dst=3*(base+p0);
+        uint dst=3*sites[p0];
         float3 vel=(x[p0]-(history[dst+1].xyz-priorOrigin)+rootShift)/h;
         if(p0>0) {
             // Repair dense short links from the pin out. Keep the uncorrected
@@ -318,11 +329,18 @@ void main(uint3 threadID : SV_DispatchThreadID) {
                 }
             }
         }
-        float4 source=posed[nodeVertex[base+p0]];
+        float4 source=posed[nodeVertex[sites[p0]]];
         float3 finalPos=p0==0?origin:origin+x[p0];
         if(!valid3(finalPos) || !valid3(vel) || length(finalPos-source.xyz)>tune.w) {
             fail(128); return;
         }
-        next[dst]=source; next[dst+1]=float4(finalPos,1); next[dst+2]=float4(vel,0);
+        uint stop=base+originalCount;
+        if(p0+1<n)stop=sites[p0+1];
+        [loop] for(uint scatter=sites[p0];scatter<stop;++scatter){
+            uint offset=3*scatter;
+            next[offset]=posed[nodeVertex[scatter]];
+            next[offset+1]=float4(finalPos,1);
+            next[offset+2]=float4(vel,0);
+        }
     }
 }

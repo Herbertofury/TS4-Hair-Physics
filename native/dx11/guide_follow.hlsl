@@ -116,6 +116,17 @@ bool ringStart(uint i, uint4 binding, float4 p, float4 d, out uint start) {
     return false;
 }
 
+// Packed native positions can collapse a narrow indexed edge. Its endpoints
+// must remain coincident. Choose a common conservative displacement with a
+// stable tie break, treating a zero displacement as dominant. Never bridge
+// disconnected vertices or join by an epsilon distance.
+float4 commonMotion(float4 a,float4 b) {
+    float x=dot(a.xyz,a.xyz), y=dot(b.xyz,b.xyz);
+    if(x!=y) return x<y?a:b;
+    if(a.x!=b.x) return a.x<b.x?a:b;
+    if(a.y!=b.y) return a.y<b.y?a:b;
+    return a.z<b.z?a:b;
+}
 [numthreads(64,1,1)]
 void condition(uint3 lane : SV_DispatchThreadID) {
     uint i=lane.x;
@@ -159,6 +170,8 @@ void condition(uint3 lane : SV_DispatchThreadID) {
     precise float3 moved=p.xyz+d.xyz;
     precise float3 correction=0;
     uint active=0;
+    bool collapsed=false;
+    float4 joined=d;
     uint v=start;
     [loop] do {
         uint first=offsets[v], end=offsets[v+1];
@@ -171,6 +184,15 @@ void condition(uint3 lane : SV_DispatchThreadID) {
             if (!validDelta(b,db) || !validDelta(c,dc)) { reject(BAD_MOTION); return; }
             uint4 bindB=bindings[e.x], bindC=bindings[e.y];
             if (!bindingOK(bindB) || !bindingOK(bindC)) { reject(BAD_BINDING); return; }
+            bool ab=all(p.xyz==b.xyz), ac=all(p.xyz==c.xyz);
+            if(ab || ac || all(b.xyz==c.xyz)){
+                if(ab) joined=commonMotion(joined,db);
+                if(ac) joined=commonMotion(joined,dc);
+                collapsed=collapsed||ab||ac;
+                // Exactly zero original area. Endpoint equality, orientation
+                // and swept contact are checked again on the final surface.
+                continue;
+            }
             precise float3 y=b.xyz+db.xyz, z=c.xyz+dc.xyz;
             precise float3 old=cross(b.xyz-p.xyz,c.xyz-p.xyz);
             precise float3 updated=cross(y-moved,z-moved);
@@ -195,7 +217,13 @@ void condition(uint3 lane : SV_DispatchThreadID) {
         }
         v=followerLinks[v];
     } while (v!=start);
-    if (active!=0) {
+    if (collapsed) {
+#ifndef THP_REPEAT_CONDITION
+        if (any(d!=joined)) InterlockedOr(status[1],1);
+#endif
+        if(!validDelta(p,joined)){reject(BAD_MOTION);return;}
+        d=joined;
+    } else if (active!=0) {
 #ifndef THP_REPEAT_CONDITION
         InterlockedOr(status[1],1);
 #endif
@@ -254,6 +282,8 @@ void basis(uint3 lane : SV_DispatchThreadID) {
         float4 b = pose[e.x], c = pose[e.y];
         float4 db = proposal[3*e.x], dc = proposal[3*e.y];
         if (!validDelta(b,db) || !validDelta(c,dc)) { reject(BAD_MOTION); return; }
+        if((all(p.xyz==b.xyz)&&any(d!=db)) || (all(p.xyz==c.xyz)&&any(d!=dc)) ||
+           (all(b.xyz==c.xyz)&&any(db!=dc))) { reject(BAD_FACE); return; }
         precise float3 source = cross(b.xyz-p.xyz,c.xyz-p.xyz);
         precise float3 target = cross((b.xyz+db.xyz)-moved,(c.xyz+dc.xyz)-moved);
         if (!finite3(source) || !finite3(target) ||
