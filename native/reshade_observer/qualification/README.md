@@ -32,3 +32,14 @@ rustc +1.99.0 --edition=2021 --cfg warp_test --extern "external_cas_shader=$Rlib
 
 Only the R4 add-on is a test-host input. Keep WARP DLLs, helper executables, private receipts, local game files and diagnostics out of any playable package.
 
+## DX11 issue backend
+
+The optional `ts4hp_dx11_backend` static target embeds the original GS at build time. Set `THP_FXC` to the Windows SDK FXC path. R4 remains observation-only. No host callback currently activates the backend on unqualified game submissions.
+
+1. Create one `ts4hp::dx11::Lane` for each exclusive device context generation. Keep the lane across resets and stream replacement. Draw tokens must increase strictly within the lane, even when the previous upload was abandoned.
+2. Create `Stream(lane)` and call `prepare` off the render path for each exact mesh, shader pair, input layout and indexed range. Pass the absolute post-base corner mapping for this range. Keep source references alive while their identity is used. Rebuild on generation changes.
+3. At the original callback, supply a current `Recording` from the authoritative recorder. Include all affected prior GS slots, complete whole-buffer bindings, exact topology, draw variant and live generations. The deferred path requires a lossless command-state shadow. Invalidate it on unknown state or reset. Advance its serial on any relevant mutation. Immediate contexts additionally check the actual native slots. Existing GS stages, ranged constants and stream output are unsupported.
+4. Construct a scoped `Ticket(stream, recording, draw_token)`. Use its address and the matching token with Rust `Packet::issue`, `thp_dx11_upload_v1` and `thp_dx11_issue_v1`. The Rust caller owns pose, full-mesh contact, shader, identity and pass proof. The ticket borrows the recording for the callback on one thread. Suppress the original only for a handled transaction. An issued draw followed by failed restoration disables the lane. Do not replay it.
+
+For the device-backed test run `& "$Source/verify_backend.ps1" -Build $Build -Fxc $Fxc -Evidence $NewReceipt`. It validates both immediate and deferred execution, nonzero start/base ranges, negative controls, single submission and restoration of occupied GS slots using a private render target and pipeline statistics. It then calls the Rust solver, moving-surface contact, mesh certificate and packet on a synthetic four-vertex fixture through those same native callbacks. The separate installed-shader WARP test above validates VS924/978. Neither test establishes actual in-game ownership or performance.
+

@@ -1,6 +1,6 @@
 # TS4 automatic hair physics — implementation and release roadmap
 
-**Status:** Research and starter-prototype phase only. This document is an execution backlog, not a claim of a working in-game mod. All unchecked items remain open. **Get this done quickly (at no loss).** Maximize verified progress per token; do not spend time rediscovering verified facts or narrating routine work.
+**Status:** Portable solver, detached DX11 rendering and observation in game. [Runtime qualification](RUNTIME-QUALIFICATION.md) records open native gates. This document is an execution backlog, not a claim of a working in-game mod. All unchecked items remain open. **Get this done quickly (at no loss).** Maximize verified progress per token; do not spend time rediscovering verified facts or narrating routine work.
 
 ## Objective, constraints, and done condition
 
