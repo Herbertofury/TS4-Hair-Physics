@@ -3,6 +3,7 @@
 #include "../sdk/reshade.hpp"
 #include <bcrypt.h>
 #include "pose_contract.hpp"
+#include "recording.hpp"
 #include <atomic>
 #include <cstdio>
 #include <new>
@@ -61,7 +62,8 @@ struct Cb : Key { ts4hp::ObjectPose value{}; };
 Table<Cb,256> constants;
 void record(Buffer &b,const void *data,u64 offset,u64 size,u32 kind) {
     b.kind=kind;b.updated=generation++;b.digest={};b.mask=0;
-    if(!data || offset || size!=b.bytes || size>1024*1024) return;
+    size=ts4hp::upload_length(b.bytes,offset,size,kind);
+    if(!data || !size) return;
     if(b.role==ib_role && size>=300 && sha_bytes.fetch_add(size)<64ull*1024*1024)
         b.digest=sha(data,size);
     if(b.role==vb_role && size%36==0 && size>=360 && sha_bytes.fetch_add(size)<64ull*1024*1024) {
@@ -143,6 +145,8 @@ void pipeline_start(device *d,pipeline_layout,u32 count,const pipeline_subobject
 void pipeline_end(device *d,pipeline p) noexcept {stages.erase(d,p.handle);}
 struct Binding {u64 id{},gen{},offset{}; u32 width{};};
 struct __declspec(uuid("50404950-799F-4B54-B322-993213BA125C")) Context {
+    ts4hp::Recording recording{};
+    ts4hp::Submission submission{};
     Stage vs{},ia{};
     Binding ib{},vb{},cb{};
 };
@@ -152,6 +156,39 @@ void begin_list(command_list *c) noexcept {
     try {c->create_private_data<Context>();} catch(...) {++dropped;}
 }
 void reset_list(command_list *c) noexcept {if(auto *s=state(c)) *s={};}
+std::atomic_uint64_t batches{1},completed{},trace_lines{};
+void close_list(command_list *c) noexcept {
+    if(auto *s=state(c)) s->recording.close();
+}
+void secondary(command_list *parent,command_list *child) noexcept {
+    auto *dst=state(parent); auto *src=state(child);
+    if(!dst)return;
+    dst->submission={};
+    if(!src || src==dst || parent->get_device()!=child->get_device())return;
+    if(src->recording.closing){
+        if(!dst->recording.seal(src->recording)) src->recording={};
+        return;
+    }
+    if(!src->recording.sealed)return;
+    auto *context=reinterpret_cast<ID3D11DeviceContext *>(parent->get_native());
+    if(context && context->GetType()==D3D11_DEVICE_CONTEXT_IMMEDIATE)
+        dst->submission.accept(src->recording);
+}
+void execute_begin(command_queue *,command_list *c) noexcept {
+    if(auto *s=state(c))s->submission.begin();
+}
+void execute_end(command_queue *,command_list *c) noexcept {
+    auto *s=state(c); if(!s)return;
+    const auto batch=s->submission.finish();
+    // RestoreContextState is not in the callback. Require fresh bindings.
+    *s={};
+    if(!batch)return;
+    ++completed;
+    if(trace_lines++>=1536)return;
+    char line[160]{};
+    std::snprintf(line,sizeof(line),"TS4HP_R4_EXEC batch=%llu present_next=%llu",batch,frame.load()+1);
+    log::message(log::level::info,line);
+}
 void end_list(command_list *c) noexcept {if(state(c))c->destroy_private_data<Context>();}
 void bind_stage(command_list *c,pipeline_stage mask,pipeline p) noexcept {
     auto *s=state(c); if(!s)return;
@@ -194,7 +231,11 @@ bool observe(command_list *c,u32 count,u32 instances,u32 first,int32_t base,u32 
     auto ib=buf(s->ib),vb=buf(s->vb),cb=buf(s->cb);
     auto *native=reinterpret_cast<ID3D11DeviceContext *>(c->get_native());
     const bool def=native && native->GetType()==D3D11_DEVICE_CONTEXT_DEFERRED;
-    if(def)++deferred;
+    if(def){
+        ++deferred;
+        if(!s->recording.batch)s->recording.batch=batches++;
+        ++s->recording.sampled;
+    }
     const bool valid_stage=s->vs.gen && stages.lookup(d,s->vs.id).gen==s->vs.gen;
     const bool valid_layout=s->ia.gen && stages.lookup(d,s->ia.id).gen==s->ia.gen;
     bool cpu=false;
@@ -209,11 +250,11 @@ bool observe(command_list *c,u32 count,u32 instances,u32 first,int32_t base,u32 
         }
     }
     char line[1024]{};
-    std::snprintf(line,sizeof(line),"TS4HP_R4 f=%llu def=%d count=%u first=%u base=%d inst=%u start=%u vs=%u sha=%s blend=%d packed=%d ib=%llu:%llu:%u+%llu/%llu:%u index_sha=%s vb=%llu:%llu:%u+%llu/%llu:%u cb=%llu:%llu:%u+%llu/%llu:%u mask=%llx submitted_pose=%d world=%s skin=%s identity_unqualified=1",
+    std::snprintf(line,sizeof(line),"TS4HP_R4 f=%llu def=%d count=%u first=%u base=%d inst=%u start=%u vs=%u sha=%s blend=%d packed=%d ib=%llu:%llu:%u+%llu/%llu:%u index_sha=%s vb=%llu:%llu:%u+%llu/%llu:%u cb=%llu:%llu:%u+%llu/%llu:%u mask=%llx submitted_pose=%d world=%s skin=%s identity_unqualified=1 batch=%llu",
         f,int(def),count,first,base,instances,start,valid_stage?s->vs.ref:0,valid_stage?s->vs.digest.value:"?",
         int(valid_layout&&s->ia.blend),int(valid_layout&&s->ia.packed),
         ib.gen,ib.updated,s->ib.width,s->ib.offset,ib.bytes,ib.kind,ib.digest.value,vb.gen,vb.updated,s->vb.width,s->vb.offset,vb.bytes,vb.kind,
-        cb.gen,cb.updated,s->cb.width,s->cb.offset,cb.bytes,cb.kind,vb.mask,int(cpu),world.value,skin.value);
+        cb.gen,cb.updated,s->cb.width,s->cb.offset,cb.bytes,cb.kind,vb.mask,int(cpu),world.value,skin.value,s->recording.batch);
     log::message(log::level::info,line);
     return false;
 }
@@ -222,14 +263,18 @@ void on_present(command_queue *q,swapchain *,const rect *,const rect *,u32,const
     const auto f=++frame;
     if(f!=1 && f%600)return;
     char line[512]{};
-    std::snprintf(line,sizeof(line),"TS4HP_R4_HEALTH frame=%llu indexed=%llu filtered=%llu samples=%llu deferred_samples=%llu stage_matches=%llu cb_created=%llu cb_maps=%llu cb_uploads=%llu pose_samples=%llu missed=%llu",
-        f,indexed.load(),skinned.load(),samples.load(),deferred.load(),matched.load(),created.load(),mapped.load(),uploads.load(),poses.load(),dropped.load());
+    std::snprintf(line,sizeof(line),"TS4HP_R4_HEALTH frame=%llu indexed=%llu filtered=%llu samples=%llu deferred_samples=%llu stage_matches=%llu cb_created=%llu cb_maps=%llu cb_uploads=%llu pose_samples=%llu missed=%llu submitted_batches=%llu",
+        f,indexed.load(),skinned.load(),samples.load(),deferred.load(),matched.load(),created.load(),mapped.load(),uploads.load(),poses.load(),dropped.load(),completed.load());
     log::message(log::level::info,line);
 }
 template<bool Enable> void events(){
 #define EVENT(e,f) if constexpr(Enable)register_event<addon_event::e>(f);else unregister_event<addon_event::e>(f)
     EVENT(init_command_list,begin_list);
     EVENT(reset_command_list,reset_list);
+    EVENT(close_command_list,close_list);
+    EVENT(execute_secondary_command_list,secondary);
+    EVENT(execute_command_list,execute_begin);
+    EVENT(finish_execute_command_list,execute_end);
     EVENT(destroy_command_list,end_list);
     EVENT(init_resource,init);
     EVENT(destroy_resource,destroy);
@@ -255,11 +300,10 @@ extern "C" __declspec(dllexport) const char *DESCRIPTION="CPU upload records onl
 extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon,HMODULE host) noexcept {
     if(!addon || !host || !register_addon(addon,host))return false;
     events<true>();
-    log::message(log::level::info,"TS4HP_R4_REGISTERED_API21_OBSERVER_ONLY");
+    log::message(log::level::info,"TS4HP_R4_REGISTERED_API21_OBSERVER_ONLY REV=2");
     return true;
 }
 extern "C" __declspec(dllexport) void AddonUninit(HMODULE addon,HMODULE host) noexcept {
     events<false>();
     unregister_addon(addon,host);
 }
-
