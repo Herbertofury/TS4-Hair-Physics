@@ -1,0 +1,35 @@
+name: Verify Rust hair core and matched trajectory
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned official Rust toolchain
+        run: rustup toolchain install 1.101.0 --profile minimal
+      - run: rustup default 1.101.0
+      - run: cargo test --manifest-path rust/Cargo.toml --locked --all-targets
+      - run: cargo build --manifest-path rust/Cargo.toml --locked --release
+      - name: Compile C++ reference trajectory (Linux)
+        if: runner.os == 'Linux'
+        run: c++ -std=c++20 -O3 -Iinclude tests/parity.cpp -o reference_parity
+      - name: Verify exact workload trajectory (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          ./reference_parity > cpp-trajectory.csv
+          cargo run --manifest-path rust/Cargo.toml --locked --release --bin parity > rust-trajectory.csv
+          python3 tools/compare_trajectories.py cpp-trajectory.csv rust-trajectory.csv
+      - name: Verify independent C ABI host (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          c++ -std=c++20 -O2 -Iinclude tests/abi_tests.cpp -Lrust/target/release -lts4_hair_physics -Wl,-rpath,"$PWD/rust/target/release" -pthread -o rust-abi-host
+          ./rust-abi-host

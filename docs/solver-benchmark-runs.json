@@ -1,0 +1,409 @@
+{
+  "workload": "16 guides/Sim; 8 nodes; 60Hz outer 120Hz inner; 20 warmup 120 timed; no colliders; sequential; shared cloud Xeon8573C; no game",
+  "runs": {
+    "cpp-r": [
+      {
+        "run": 1,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0667,
+            "p95_ms": 0.1312,
+            "p99_ms": 1.1417
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.6013,
+            "p95_ms": 2.3137,
+            "p99_ms": 3.4733
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 1.5946,
+            "p95_ms": 3.4474,
+            "p99_ms": 4.2933
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 3.5214,
+            "p95_ms": 5.8285,
+            "p99_ms": 6.3127
+          }
+        ]
+      },
+      {
+        "run": 2,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0667,
+            "p95_ms": 0.1588,
+            "p99_ms": 1.4247
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.5939,
+            "p95_ms": 2.2912,
+            "p99_ms": 3.4246
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 1.6737,
+            "p95_ms": 4.3181,
+            "p99_ms": 4.9012
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 3.8525,
+            "p95_ms": 5.9272,
+            "p99_ms": 8.0799
+          }
+        ]
+      },
+      {
+        "run": 3,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0667,
+            "p95_ms": 0.1243,
+            "p99_ms": 2.943
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.6439,
+            "p95_ms": 2.6989,
+            "p99_ms": 5.1786
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 1.7781,
+            "p95_ms": 4.4833,
+            "p99_ms": 7.1958
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 4.2147,
+            "p95_ms": 7.5919,
+            "p99_ms": 10.1292
+          }
+        ]
+      }
+    ],
+    "rust-r": [
+      {
+        "run": 1,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0977,
+            "p95_ms": 0.2233,
+            "p99_ms": 1.8515
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 1.0725,
+            "p95_ms": 3.7575,
+            "p99_ms": 4.4938
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 2.9117,
+            "p95_ms": 5.4982,
+            "p99_ms": 8.3994
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 6.111,
+            "p95_ms": 14.1352,
+            "p99_ms": 17.5299
+          }
+        ]
+      },
+      {
+        "run": 2,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0979,
+            "p95_ms": 0.1938,
+            "p99_ms": 1.6985
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.8349,
+            "p95_ms": 2.979,
+            "p99_ms": 4.5109
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 3.1861,
+            "p95_ms": 7.0046,
+            "p99_ms": 7.9557
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 6.7748,
+            "p95_ms": 9.5886,
+            "p99_ms": 13.6218
+          }
+        ]
+      },
+      {
+        "run": 3,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0988,
+            "p95_ms": 0.9555,
+            "p99_ms": 2.2286
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.8929,
+            "p95_ms": 3.2219,
+            "p99_ms": 3.8935
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 2.9304,
+            "p95_ms": 4.9228,
+            "p99_ms": 6.7779
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 6.8066,
+            "p95_ms": 9.7417,
+            "p99_ms": 10.0992
+          }
+        ]
+      }
+    ],
+    "cpp-optcompare-r": [
+      {
+        "run": 1,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0667,
+            "p95_ms": 1.5628,
+            "p99_ms": 2.9921
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.9434,
+            "p95_ms": 2.9606,
+            "p99_ms": 3.8567
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 2.3949,
+            "p95_ms": 7.0614,
+            "p99_ms": 10.0971
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 4.8284,
+            "p95_ms": 7.7791,
+            "p99_ms": 20.7843
+          }
+        ]
+      },
+      {
+        "run": 2,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0668,
+            "p95_ms": 1.0626,
+            "p99_ms": 3.2833
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.5845,
+            "p95_ms": 3.026,
+            "p99_ms": 4.157
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 1.5266,
+            "p95_ms": 3.9693,
+            "p99_ms": 4.316
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 3.6227,
+            "p95_ms": 5.8007,
+            "p99_ms": 7.2199
+          }
+        ]
+      },
+      {
+        "run": 3,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0666,
+            "p95_ms": 0.6175,
+            "p99_ms": 1.0836
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.5812,
+            "p95_ms": 2.2564,
+            "p99_ms": 3.4101
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 1.4571,
+            "p95_ms": 4.1561,
+            "p99_ms": 4.3294
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 3.897,
+            "p95_ms": 5.9661,
+            "p99_ms": 7.4092
+          }
+        ]
+      }
+    ],
+    "rust-opt-r": [
+      {
+        "run": 1,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0509,
+            "p95_ms": 0.1132,
+            "p99_ms": 0.9777
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.4296,
+            "p95_ms": 1.8085,
+            "p99_ms": 3.3177
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 1.1542,
+            "p95_ms": 2.8721,
+            "p99_ms": 3.9816
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 2.4309,
+            "p95_ms": 5.0848,
+            "p99_ms": 5.3342
+          }
+        ]
+      },
+      {
+        "run": 2,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0505,
+            "p95_ms": 0.0701,
+            "p99_ms": 1.3601
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.4279,
+            "p95_ms": 2.2398,
+            "p99_ms": 3.3047
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 1.1081,
+            "p95_ms": 3.6947,
+            "p99_ms": 3.9756
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 2.8549,
+            "p95_ms": 5.591,
+            "p99_ms": 7.1276
+          }
+        ]
+      },
+      {
+        "run": 3,
+        "measurements": [
+          {
+            "virtual_sims": 1,
+            "guides": 16,
+            "median_ms": 0.0528,
+            "p95_ms": 0.0803,
+            "p99_ms": 0.1503
+          },
+          {
+            "virtual_sims": 8,
+            "guides": 128,
+            "median_ms": 0.451,
+            "p95_ms": 3.1102,
+            "p99_ms": 3.5244
+          },
+          {
+            "virtual_sims": 20,
+            "guides": 320,
+            "median_ms": 1.7996,
+            "p95_ms": 4.554,
+            "p99_ms": 41.862
+          },
+          {
+            "virtual_sims": 40,
+            "guides": 640,
+            "median_ms": 2.5325,
+            "p95_ms": 5.0868,
+            "p99_ms": 5.794
+          }
+        ]
+      }
+    ]
+  }
+}

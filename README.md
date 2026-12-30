@@ -1,6 +1,6 @@
 # TS4 Hair Physics
 
-**Research and development · not an installable Sims 4 mod yet**
+**Rust-first research and development · not an installable Sims 4 mod yet**
 
 An independent native hair-motion engine for The Sims 4. The goal is to animate existing EA and custom-content hairstyles automatically in Create-a-Sim and Live Mode, without converting every hairstyle, editing packages, replacing the entire Sim rig, or compromising the native visual style.
 
@@ -16,18 +16,27 @@ The December 27, 2026 [Sway Hair 1.0 beta](https://marsiellia-cc.github.io/sway-
 
 ## Current evidence and next step
 
-This initial private repository includes independently authored, portable CPU solver and geometry-classification experiments, tests using synthetic fixtures, and the source-linked research and release gates. **No live Sims 4 hair rendering, native game adapter, DLL installation, or game FPS improvement is claimed.** All gameplay/CC compatibility remains unqualified until tested against a real current build.
+The primary implementation is now a dependency-free Rust core (solver, geometry classifier and portable native C ABI). The original independently authored C++20 prototype is retained only as a reproducible numerics and performance reference. Source-linked research, synthetic tests and release gates remain in the repository. **No live Sims 4 hair rendering, native game adapter, DLL installation, or game FPS improvement is claimed.** All gameplay/CC compatibility remains unqualified until tested against a real current build.
 
 - [Research and comparison matrix](docs/RESEARCH.md)
 - [Integration design and reusable owner projects](docs/INTEGRATION.md)
 - [Execution roadmap](docs/ROADMAP.md)
 - [Validation and release gates](docs/QA.md)
-- [Actual portable core tests and exploratory benchmark](docs/PORTABLE-CORE-EVIDENCE.md)
+- [Actual original portable core tests](docs/PORTABLE-CORE-EVIDENCE.md)
+- [Rust comparison, Blood decision and hitch-free runtime plan](docs/PERFORMANCE-RESEARCH.md)
 - [Agent execution rules](AGENTS.md)
 
 ## Build the portable prototype
 
-Requires a C++20 compiler and CMake 3.20+ (or the direct compiler command below). No game installation, EA binaries, ReShade binaries, or external dependency is needed to compile the synthetic core.
+Rust 1.101.0 pinned for development/CI; no dependencies. No game installation, EA binaries, ReShade binaries or external dependency is needed to compile the synthetic core.
+
+```sh
+cargo test --manifest-path rust/Cargo.toml --locked --all-targets
+cargo build --manifest-path rust/Cargo.toml --locked --release
+cargo run --manifest-path rust/Cargo.toml --locked --release --bin benchmark
+```
+
+The original C++20 reference remains reproducible with CMake 3.20+ (not the planned production engine):
 
 ```sh
 cmake -S . -B build
@@ -44,4 +53,4 @@ c++ -std=c++20 -O2 -Wall -Wextra -pedantic -Iinclude tests/core_tests.cpp -o /tm
 
 ## Content boundaries
 
-No proprietary meshes, textures, licensed creator assets, closed binaries, game source files, or bundled user mod packages are stored in this repository. Source documents link to their authors. Third-party code must meet its actual license and attribution terms before adoption; algorithms and public interfaces can guide independent implementations. Initial project code stays private while ownership/licensing decisions are made.
+No proprietary meshes, textures, licensed creator assets, closed binaries, game source files, or bundled user mod packages are stored in this repository. Source documents link to their authors. Third-party code must meet its actual license and attribution terms before adoption; algorithms and public interfaces can guide independent implementations. Public visibility is not a third-party asset license; project code licensing is a separate owner decision. No creator files or proprietary game bytes may enter version history.

@@ -1,6 +1,6 @@
 # TS4 Hair Physics execution contract
 
-Get this done quickly (at no loss). Parent/lead owns integration and final evidence. Parallelize independent research, implementation, QA and documentation; do not introduce competing hook stacks or lose verified behavior.
+Get this done quickly (at no loss). Rust is the primary production candidate; C++ stays a reference fixture only. Blood is an experimental challenger, never a blanket speed claim. Promote any language only on matched validated outputs and real frame tails. Parent/lead owns integration and final evidence. Parallelize independent research, implementation, QA and documentation; do not introduce competing hook stacks or lose verified behavior.
 
 ## Non-negotiable invariants
 
@@ -14,4 +14,4 @@ Get this done quickly (at no loss). Parent/lead owns integration and final evide
 
 ## Build / test
 
-Run CMake+CTest and direct compiler where available; Windows and Linux CI both required for portable core. Keep compiler flags warning-clean, test invalid input/NaN/collision/root drift/independent instances/rollback, and document any unsupported cases.
+Run cargo test/build with pinned official Rust, matched C++ reference trajectory/ABI where available; Windows and Linux CI both required for portable core. Keep compiler flags warning-clean, test invalid input/NaN/collision/root drift/independent instances/rollback, and document any unsupported cases.

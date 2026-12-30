@@ -1,0 +1,19 @@
+[package]
+name = "ts4-hair-physics"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+publish = false
+description = "Independent portable hair simulation and automatic mobility classifier"
+
+[lib]
+name = "ts4_hair_physics"
+crate-type = ["rlib", "cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+
+[dependencies]
