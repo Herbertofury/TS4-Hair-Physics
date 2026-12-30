@@ -346,8 +346,10 @@ static int run_scene(const ts4hp::EngineApi* api,const thp_profile_input_v1* inp
     scene.sources=one(source);scene.clients=one(client);scene.actors=one(actor);scene.draws={observations,sizeof(observations[0])*passes};
     const float capsule[]={-1,0,-4,.01f,1,0,-4,0,-1,0,-4,0,1,0,-4,0};
     float tip_motion=0,root_motion=0,reference_error=0;
-    for(step=1;step<=4;++step){
-        const bool is_tip=step==1 || step==2 || step==4;
+    Float3 beforePause{};
+    for(step=1;step<=6;++step){
+        const bool is_tip=step!=3;
+        const u64 tick=step-(step>=5?1u:0u);
         const auto &face=is_tip?tip:root;
         const u64 frame=step+u64(pair),firstExec=(step-1)*passes+1,visibleExec=firstExec+passes-1;
         // Exercise both record orders. In the CAS trace, visible commands
@@ -355,14 +357,15 @@ static int run_scene(const ts4hp::EngineApi* api,const thp_profile_input_v1* inp
         const bool visibleFirst=pair && step!=1;
         const u64 ordinal=visibleFirst?visibleExec:firstExec;
         const u64 last=visibleFirst?firstExec:visibleExec;
-        stamp.frame=frame;stamp.tick=stamp.pose=stamp.contact=step;
-        const float dx=.00075f*float(step-1);
+        stamp.frame=frame;stamp.tick=stamp.pose=stamp.contact=tick;
+        const float dx=.00075f*float(step==5?3:step-1);
         std::memcpy(actor.world,identity,64);actor.world[3]=dx;
         for(u32 i=0;i<model.vertices;++i){
             actor_points[i]=bind[i];actor_points[i][0]+=dx;
         }
         std::memcpy(cb0,identity,64);cb0[3]=dx;
         std::memset(cb2,0,sizeof(cb2));camera(face,actor_points,cb2+4);
+        if(step==5)cb2[7]+=.04f; // camera-only presentation
         for(UINT i=0;i<4;++i)for(UINT j=0;j<4;++j){
             double sum=0;
             for(UINT k=0;k<4;++k)sum+=double(cb2[4+4*i+k])*cb0[4*k+j];
@@ -383,29 +386,29 @@ static int run_scene(const ts4hp::EngineApi* api,const thp_profile_input_v1* inp
         if(native_error>1.e-5f)std::fprintf(stderr,"ref=%g,%g,%g actor=%g,%g,%g\n",native[0],native[1],native[2],
             actor_points[face.ids[0]][0],actor_points[face.ids[0]][1],actor_points[face.ids[0]][2]);
         NEED(native_error<1.e-5f);
-        scene.sample=scene.client_sample=actor.sample=draw.sample={epoch,1,1,frame,step,86,83,1,1};
+        scene.sample=scene.client_sample=actor.sample=draw.sample={epoch,1,1,frame,tick,86,83,1,1};
         actor.stamp=stamp;
         planned={last,992,handle(vs.Get()),89,handle(v.Get()),10,handle(ib.Get()),11,handle(m.Get()),12,
                  88,last,visibleExec,90,model.vertices,model.triangles*3};
         draw.pass={last,992,handle(mesh.vs),mesh.shader_generation,handle(mesh.vertices),mesh.vertex_generation,
             handle(mesh.indices),mesh.index_generation,handle(mesh.morph),mesh.morph_generation,
             r.context_generation,last,visibleExec,mesh.pass_generation,mesh.vertex_count,mesh.range.count};
-        draw.pose=step;
+        draw.pose=tick;
         draw.cb0={handle(obj.Get()),20,step,88,0,one(cb0)};
         draw.cb1={handle(scales.Get()),21,1,88,0,one(cb1)};
         draw.cb4={handle(light.Get()),24,pair?step:1u,88,0,one(cb4)};
         pass.command_list=last;pass.execution=visibleExec;
-        r.pose_token=step;r.draw_token=r.serial=last;
-        r.expected_group={epoch,step,frame,step,84,85,ordinal,step,step,model.vertices,mask};
+        r.pose_token=tick;r.draw_token=r.serial=last;
+        r.expected_group={epoch,tick,frame,tick,84,85,ordinal,tick,step,model.vertices,mask};
         for(u32 i=0;i<6;++i)if(constants[i])
             r.pass.source[i]={constants[i],20+i,(i==0||i==2||(pair&&i==4))?step:1u,0,0};
-        cas::Constants values{{cb0,760},{cb2,72},{cb4,52},{cb5,52},{},{},step,0};
+        cas::Constants values{{cb0,760},{cb2,72},{cb4,52},{cb5,52},{},{},tick,0};
         NEED(api->capture_pass(&pass,&values)==1);
         if(pair){
             bind_lane(shadow.Get(),true);
             bind_lane(visible.Get(),false);
             auto &s=group[0].state;
-            s.draw_token=s.serial=ordinal;s.pose_token=step;
+            s.draw_token=s.serial=ordinal;s.pose_token=tick;
             s.expected_group=r.expected_group;
             s.pass.source=r.pass.source;
             s.pass.source[0]={shadow_object.Get(),120,step,0,0};
@@ -429,9 +432,10 @@ static int run_scene(const ts4hp::EngineApi* api,const thp_profile_input_v1* inp
         Input object=pair?Input{shadow_object.Get(),120,step,0,sizeof(shadow_constants)}
                          :Input{obj.Get(),20,step,0,sizeof(cb0)};
         u.live={primary,{v.Get(),10,1,0,model.vertices*36},{m.Get(),12,1,0,model.vertices*16},
-            object,{scales.Get(),21,1,0,sizeof(cb1)},frame,step,ordinal,ordinal,true,true,true,step};
+            object,{scales.Get(),21,1,0,sizeof(cb1)},frame,tick,ordinal,ordinal,true,true,true,tick};
         u.qualified=u.live;
         u.guides.stamp=r.expected_group;u.guides.count=1;u.guides.capsules=capsule;u.guides.reset=step==1;
+        u.guides.options.dt=step==5?0.f:step==6?1.f/60:1.f/120;
         u.guides.complete_colliders=u.guides.all_passes_verified=u.guides.empty_compute_slots=true;
         if(!life.session){
             EngineSetup setup{life.profile,stamp,primary,fields,11,passes,1,group};
@@ -508,21 +512,24 @@ static int run_scene(const ts4hp::EngineApi* api,const thp_profile_input_v1* inp
             NEED(c->GetData(shadow_stats.Get(),&depth_count,sizeof(depth_count),0)==S_OK);
             NEED(depth_count.IAPrimitives==model.triangles && depth_count.GSInvocations==model.triangles &&
                  depth_count.GSPrimitives==model.triangles && depth_count.PSInvocations>0);
-            std::printf("ENGINE_PAIR_STEP tick=%u recorded=%u first=931 second=992 shadow_IA=%llu shadow_GS=%llu visible_IA=%llu visible_GS=%llu\n",
+            std::printf("ENGINE_PAIR_STEP frame=%u recorded=%u first=931 second=992 shadow_IA=%llu shadow_GS=%llu visible_IA=%llu visible_GS=%llu\n",
                 step,visibleFirst?992u:931u,depth_count.IAPrimitives,depth_count.GSPrimitives,count.IAPrimitives,count.GSPrimitives);
         }
         const float offset=distance(actual,native);
+        if(step==4)beforePause=actual;
+        if(step==5)NEED(distance(beforePause,actual)<1.e-5f && offset>1.e-5f);
+        if(step==6)NEED(offset>1.e-5f);
         if(step==1)NEED(offset<1.e-6f);
         else if(is_tip)tip_motion=std::max(tip_motion,offset);
         else root_motion=offset;
-        std::printf("ENGINE_STEP tick=%u vertex=%u tip=%u IA=%llu GS=%llu displacement=%.9g native_error=%.9g\n",
+        std::printf("ENGINE_STEP frame=%u vertex=%u tip=%u IA=%llu GS=%llu displacement=%.9g native_error=%.9g\n",
             step,face.ids[0],unsigned(is_tip),count.IAPrimitives,count.GSPrimitives,offset,native_error);
         api->drop_witness(life.witness);life.witness=nullptr;
     }
     NEED(tip_motion>1.e-5f && root_motion<1.e-5f && tip_motion>5*root_motion);
-    if(pair)std::printf("ENGINE_PAIR vertices=%u triangles=%u ticks=4 producer=931 consumer=992 lists=8 reversed_rejected=1 tip=%.9g root=%.9g native_error=%.9g PASS\n",
+    if(pair)std::printf("ENGINE_PAIR vertices=%u triangles=%u frames=6 ticks=5 producer=931 consumer=992 lists=12 reversed_rejected=1 tip=%.9g root=%.9g native_error=%.9g PASS\n",
         model.vertices,model.triangles,tip_motion,root_motion,reference_error);
-    std::printf("ENGINE_SCENE vertices=%u triangles=%u ticks=4 tip=%.9g root=%.9g native_error=%.9g PASS\n",
+    std::printf("ENGINE_SCENE vertices=%u triangles=%u frames=6 ticks=5 tip=%.9g root=%.9g native_error=%.9g PASS\n",
         model.vertices,model.triangles,tip_motion,root_motion,reference_error);
     NEED(std::fflush(stdout)==0);
     c->ClearState();

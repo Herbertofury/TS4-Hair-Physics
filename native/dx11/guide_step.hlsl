@@ -1,7 +1,7 @@
 // One proposal per chain. Reject the entire next buffer on any status bit.
 cbuffer Control : register(b0) {
     uint4 dims;  // vertex count, node count, guide count, reset
-    float4 drive; // fixed h, downward gravity, inertia, damping multiplier
+    float4 drive; // substep h, downward gravity, inertia, damping multiplier
     float4 tune;  // strength, stiffness, wetness, displacement limit
     uint4 geometry;
 };
@@ -108,7 +108,7 @@ void main(uint3 threadID : SV_DispatchThreadID) {
     if(geometry.y<1 || geometry.y>64 || rows<geometry.y*4){fail(1);return;}
     const float h=drive.x;
     if(dims.w>1 || !finite4(drive) || !finite4(tune) ||
-        abs(h-1.0/120.0)>1e-8 || drive.y<0 || drive.y>1e4 ||
+        h<.001 || h>(1.0/120.0+1e-8) || drive.y<0 || drive.y>1e4 ||
         drive.z<0 || drive.z>2 || drive.w<0 || drive.w>1e3 ||
         tune.x<0 || tune.x>2 || tune.y<.1 || tune.y>2 ||
         tune.z<0 || tune.z>1 || tune.w<=0 || tune.w>1e3) { fail(2); return; }

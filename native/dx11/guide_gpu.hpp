@@ -7,6 +7,7 @@ struct GuideMesh {
     const u32 *indices{}, *node_vertex{}, *guide4{}, *binding4{}, *links{};
 };
 struct GuideConfig {
+    // Verified elapsed seconds between consecutive pose samples.
     float dt=1.f/120,gravity=9.81f,inertia=1,damping=1;
     float strength=1,stiffness=1,wetness=0,max_displacement=.1f;
 };
@@ -15,6 +16,11 @@ struct GuideFrame {
     GuideConfig options{};
     // Four float4 rows per capsule. Previous A plus radius, previous B
     // plus clearance, current A and B. World space, corresponding tick.
+    // Tick is the consecutive source observation ordinal. Do not derive dt
+    // from camera motion, pass count or the wall clock. For elapsed times
+    // above 1/120 s the host must certify linear native motion and capsule
+    // paths, or split at known samples. A camera-only refresh uses dt=0,
+    // the same tick, pose and contacts, and a new frame and draw token.
     const float *capsules{};
     u32 count{};
     bool reset{},complete_colliders{},all_passes_verified{},empty_compute_slots{};

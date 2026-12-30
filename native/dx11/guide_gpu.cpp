@@ -8,6 +8,7 @@
 #include "basis_cs.h"
 #include "certify_cs.h"
 #include "audit_cs.h"
+#include "interpolate_cs.h"
 #include "seal_cs.h"
 #include <cmath>
 #include <cstring>
@@ -69,13 +70,15 @@ bool empty(ID3D11DeviceContext1 *c){
 struct GuideGpu::Impl {
     ComPtr<ID3D11Device> d;
     ComPtr<ID3D11DeviceContext1> ctx;
-    ComPtr<CS> solve,follow,condition,repeat,basis,certify,audit,seal;
-    Buffer corners,node,guide,bind,offsets,pairs,links,capsules,proposal[2],changes;
+    ComPtr<CS> solve,follow,condition,repeat,basis,certify,interpolate,audit,seal;
+    Buffer corners,node,guide,bind,offsets,pairs,links,capsules,proposal[2],changes,interior,temporaryNodes,temporaryPositions;
     struct Page {Buffer nodes,position,status;ComPtr<CB> stamp;} pages[2];
     ComPtr<CB> config;
     u64 owner{},topology{},palette{};
     u32 passes{},capacity{},current{},solve_groups{};
     bool repair{},suspended=true;
+    // Compare all capsule endpoints and radii on a paused presentation.
+    float last_capsules[64*16]{};
     u64 sim{},hair{};
     Stamp prior{};
     Constants params{};
@@ -132,12 +135,15 @@ bool GuideGpu::prepare(ID3D11DeviceContext1 *context,u64 owner,u64 topology,u64 
        !p->guide.make(d,m.chains,q,m.guide4) || !p->bind.make(d,m.vertices,q,m.binding4) ||
        !p->pairs.make(d,3*m.triangles,DXGI_FORMAT_R32G32_UINT,pairs.data()) ||
        !p->offsets.make(d,m.vertices+1,u,offsets.data()) || !p->capsules.make(d,capacity*4,f) ||
+       !p->interior.make(d,m.vertices,f,nullptr,true) ||
+       !p->temporaryNodes.make(d,m.nodes*3,f,nullptr,true) ||
+       !p->temporaryPositions.make(d,m.vertices*2,f,nullptr,true) ||
        !p->changes.make(d,m.vertices*3,f,nullptr,true) || !constant(d,sizeof(Constants),&p->config))return false;
     p->repair=m.links!=nullptr;
     if(p->repair && !p->links.make(d,m.vertices,u,m.links))return false;
     for(auto &b:p->proposal)if(!b.make(d,m.vertices*3,f,nullptr,true))return false;
     for(auto &b:p->pages){
-        if(!b.nodes.make(d,m.nodes*3,f,nullptr,true)||!b.position.make(d,m.vertices,f,nullptr,true)||
+        if(!b.nodes.make(d,m.nodes*3,f,nullptr,true)||!b.position.make(d,m.vertices*2,f,nullptr,true)||
            !b.status.make(d,21,u,nullptr,true)||!constant(d,sizeof(Stamp),&b.stamp))return false;
     }
 #define BUILD(field,name) if(FAILED(d->CreateComputeShader(name,sizeof(name),nullptr,&p->field)))return false
@@ -147,6 +153,7 @@ bool GuideGpu::prepare(ID3D11DeviceContext1 *context,u64 owner,u64 topology,u64 
     else if(longest<=48){BUILD(solve,medium_cs);}
     else{BUILD(solve,step_cs);}
     BUILD(follow,follow_cs);BUILD(condition,condition_cs);BUILD(repeat,repeat_cs);BUILD(basis,basis_cs);
+    BUILD(interpolate,interpolate_cs);
     BUILD(certify,certify_cs);BUILD(audit,audit_cs);BUILD(seal,seal_cs);
 #undef BUILD
     impl_=std::move(p);
@@ -163,7 +170,9 @@ bool GuideGpu::step_configured(const Output &pose,GuideFrame input,u64 sim,u64 h
     if(!sim || !hair || !reader || (b.sim && (sim!=b.sim || hair!=b.hair)) ||
        reader(sim,hair,wet,input.options.max_displacement,values)!=1)return false;
     static_assert(sizeof(GuideConfig)==sizeof(values));
+    const float elapsed=input.options.dt;
     std::memcpy(&input.options,values,sizeof(values));
+    input.options.dt=elapsed;
     input.reset|=reset;
     if(!step(pose,input,packet))return false;
     b.sim=sim;b.hair=hair;b.suspended=false;
@@ -185,18 +194,58 @@ bool GuideGpu::step(const Output &pose,const GuideFrame &input,Correction &packe
        !view(pose.pose,d,DXGI_FORMAT_R32G32B32A32_FLOAT,p.v) ||
        !view(pose.axes,d,DXGI_FORMAT_R32G32B32A32_FLOAT,p.v*2) ||
        !view(pose.guard,d,DXGI_FORMAT_R32_UINT,16) || !empty(c) || FAILED(d->GetDeviceRemovedReason()))return false;
-    if(s.draw<=b.prior.draw || s.tick<=b.prior.tick || s.frame<b.prior.frame ||
-       s.group<=b.prior.group || s.pose<b.prior.pose || s.contact<b.prior.contact ||
-       (!input.reset && (!b.prior.tick || s.tick!=b.prior.tick+1)))return false;
+    const float elapsed=input.options.dt;
+    const bool held=elapsed==0.f;
+    if(held){
+        if(input.reset || !b.prior.tick || s.frame<=b.prior.frame || s.tick!=b.prior.tick ||
+           s.pose!=b.prior.pose || s.contact!=b.prior.contact || input.count!=p.count ||
+           !(input.options.max_displacement>0 && input.options.max_displacement<=1000))return false;
+        for(u32 i=0;i<p.count;++i){
+            const auto *prev=b.last_capsules+16*i;
+            const auto *now=input.capsules+16*i;
+            for(u32 k=0;k<8;++k){
+                if(k%4==3){if(now[k]!=prev[k] || now[k+8]!=0)return false;}
+                else if(now[k]!=prev[k+8] || now[k+8]!=now[k])return false;
+            }
+        }
+    }else if(!(elapsed>=.001f && elapsed<=1.f/15) || s.tick<=b.prior.tick ||
+             (!input.reset && (!b.prior.tick || s.tick!=b.prior.tick+1)))return false;
+    if(s.draw<=b.prior.draw || s.frame<b.prior.frame ||
+       s.group<=b.prior.group || s.pose<b.prior.pose || s.contact<b.prior.contact)return false;
     auto &old=b.pages[b.current];
     auto &next=b.pages[b.current^1];
-    p.config=input.options;p.count=input.count;p.reset=input.reset?1:0;
+    u32 steps=1;
+    if(!input.reset)while(steps<8 && elapsed>float(steps)/120.f)++steps;
+    p.config=input.options;
+    p.config.dt=input.reset?1.f/120:elapsed/float(steps);
+    p.count=input.count;p.reset=input.reset?1:0;
     const UINT clear[4]{};
     c->ClearUnorderedAccessViewUint(next.status.write.Get(),clear);
-    c->UpdateSubresource(b.config.Get(),0,nullptr,&p,0,0);
     c->UpdateSubresource(next.stamp.Get(),0,nullptr,&s,0,0);
     const D3D11_BOX region{0,0,0,input.count*64,1,1};
-    c->UpdateSubresource1(b.capsules.data.Get(),0,&region,input.capsules,0,0,0);
+    // No allocations on the recording thread. Both adjacent slices evaluate
+    // their common endpoint identically, including the authored endpoint.
+    float sliced[64*16];
+    auto bind_capsules=[&](u32 first,u32 last){
+        if(steps==1 || (first==0 && last==steps)){
+            c->UpdateSubresource1(b.capsules.data.Get(),0,&region,input.capsules,0,0,0);
+            return;
+        }
+        for(u32 i=0;i<p.count;++i){
+            auto *dst=sliced+i*16;
+            auto *src=input.capsules+i*16;
+            for(u32 j=0;j<8;++j){
+                auto sample=[&](u32 at){
+                    if(!at)return src[j];
+                    if(at==steps)return src[j+8];
+                    return float((double(src[j])*(steps-at)+double(src[j+8])*at)/steps);
+                };
+                dst[j]=j%4==3?src[j]:sample(first);
+                dst[j+8]=j%4==3?src[j+8]:sample(last);
+            }
+        }
+        c->UpdateSubresource1(b.capsules.data.Get(),0,&region,sliced,0,0,0);
+    };
     CB *constants[]={b.config.Get(),next.stamp.Get(),old.stamp.Get()};
     c->CSSetConstantBuffers(0,3,constants);
     auto run=[&](CS *shader,u32 groups,UAV *target,const std::array<SRV*,8> &src){
@@ -209,26 +258,54 @@ bool GuideGpu::step(const Output &pose,const GuideFrame &input,Correction &packe
         c->CSSetUnorderedAccessViews(0,2,none,nullptr);
     };
     const auto groups=[](u32 n){return (n+63)/64;};
-    run(b.solve.Get(),b.solve_groups,next.nodes.write.Get(),
-        {pose.pose,b.node.read.Get(),b.guide.read.Get(),old.nodes.read.Get(),b.capsules.read.Get()});
-    std::array<SRV*,8> surface={pose.pose,next.nodes.read.Get(),b.bind.read.Get(),
-        b.offsets.read.Get(),b.pairs.read.Get(),pose.axes,nullptr,b.links.read.Get()};
-    run(b.follow.Get(),groups(p.v),b.proposal[0].write.Get(),surface);
-    if(b.repair)for(u32 i=0;i<4;++i){
-        surface[6]=b.proposal[i%2].read.Get();
-        run(i?b.repeat.Get():b.condition.Get(),groups(p.v),b.proposal[1-i%2].write.Get(),surface);
+    Buffer *beforeNodes=&old.nodes,*beforePosition=&old.position;
+    for(u32 step=1;step<=steps;++step){
+        const bool temporary=((steps-step)&1)!=0;
+        Buffer &nodes=temporary?b.temporaryNodes:next.nodes;
+        Buffer &positions=temporary?b.temporaryPositions:next.position;
+        bind_capsules(step-1,step);
+        auto *points=pose.pose;
+        if(step!=steps){
+            p.pad[0]=step;p.pad[1]=steps;
+            c->UpdateSubresource(b.config.Get(),0,nullptr,&p,0,0);
+            run(b.interpolate.Get(),groups(p.v),b.interior.write.Get(),
+                {pose.pose,old.position.read.Get()});
+            points=b.interior.read.Get();
+        }
+        p.pad[0]=0;p.pad[1]=0;
+        c->UpdateSubresource(b.config.Get(),0,nullptr,&p,0,0);
+        if(held)c->CopyResource(nodes.data.Get(),old.nodes.data.Get());
+        else run(b.solve.Get(),b.solve_groups,nodes.write.Get(),
+            {points,b.node.read.Get(),b.guide.read.Get(),beforeNodes->read.Get(),b.capsules.read.Get()});
+        std::array<SRV*,8> surface={points,nodes.read.Get(),b.bind.read.Get(),
+            b.offsets.read.Get(),b.pairs.read.Get(),pose.axes,nullptr,b.links.read.Get()};
+        run(b.follow.Get(),groups(p.v),b.proposal[0].write.Get(),surface);
+        if(b.repair)for(u32 i=0;i<4;++i){
+            surface[6]=b.proposal[i%2].read.Get();
+            run(i?b.repeat.Get():b.condition.Get(),groups(p.v),b.proposal[1-i%2].write.Get(),surface);
+        }
+        surface[6]=b.proposal[0].read.Get();
+        run(b.basis.Get(),groups(p.v),b.changes.write.Get(),surface);
+        run(b.certify.Get(),groups(p.v+p.triangles),nullptr,
+            {points,b.changes.read.Get(),beforePosition->read.Get(),b.corners.read.Get(),b.capsules.read.Get()});
+        run(b.audit.Get(),groups(p.v>p.n?p.v:p.n),positions.write.Get(),
+            {points,b.changes.read.Get(),pose.guard,old.status.read.Get(),b.bind.read.Get(),nodes.read.Get(),old.position.read.Get()});
+        beforeNodes=&nodes;
+        beforePosition=&positions;
     }
-    surface[6]=b.proposal[0].read.Get();
-    run(b.basis.Get(),groups(p.v),b.changes.write.Get(),surface);
-    run(b.certify.Get(),groups(p.v+p.triangles),nullptr,
-        {pose.pose,b.changes.read.Get(),old.position.read.Get(),b.corners.read.Get(),b.capsules.read.Get()});
-    run(b.audit.Get(),groups(p.v>p.n?p.v:p.n),next.position.write.Get(),
-        {pose.pose,b.changes.read.Get(),pose.guard,old.status.read.Get(),b.bind.read.Get(),next.nodes.read.Get()});
+    if(steps>1){
+        // Check the displayed endpoint sweep too. Never publish an
+        // intermediate packet or clear a failed substep's status.
+        bind_capsules(0,steps);
+        run(b.certify.Get(),groups(p.v+p.triangles),nullptr,
+            {pose.pose,b.changes.read.Get(),old.position.read.Get(),b.corners.read.Get(),b.capsules.read.Get()});
+    }
     run(b.seal.Get(),1,nullptr,{});
     CB *none[3]{};
     c->CSSetConstantBuffers(0,3,none);
     c->CSSetShader(nullptr,nullptr,0);
     if(FAILED(d->GetDeviceRemovedReason()))return false;
+    std::memcpy(b.last_capsules,input.capsules,input.count*64);
     b.current^=1;
     b.prior=s;
     packet={b.changes.read.Get(),next.status.read.Get(),next.stamp.Get(),s};

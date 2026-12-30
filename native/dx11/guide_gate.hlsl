@@ -10,10 +10,24 @@ Buffer<uint> poseStatus : register(t2);
 Buffer<uint> priorStatus : register(t3);
 Buffer<uint4> binding : register(t4);
 Buffer<float4> state : register(t5);
+Buffer<float4> oldSurface : register(t6);
 RWBuffer<float4> realized : register(u0);
 RWBuffer<uint> status : register(u1);
 bool finite4(float4 v){return all((asuint(v)&0x7f800000u)!=0x7f800000u);}
 void reject(uint reason){InterlockedOr(status[0],reason);}
+
+// Interior samples of an independently verified linear pose interval.
+// The previous page contains realized vertices followed by native points.
+// Always interpolate from the interval endpoints, never from another estimate.
+[numthreads(64,1,1)]
+void interpolatePose(uint3 threadID:SV_DispatchThreadID){
+    uint i=threadID.x;
+    if(i>=dims.x)return;
+    float4 a=delta[dims.x+i], b=position[i];
+    precise float3 p=lerp(a.xyz,b.xyz,float(geometry.z)/float(geometry.w));
+    if(!finite4(a)||!finite4(b)||!finite4(float4(p,1))||a.w!=1||b.w!=1)reject(1u<<29);
+    realized[i]=float4(p,1);
+}
 
 [numthreads(64,1,1)]
 void audit(uint3 threadID:SV_DispatchThreadID){
@@ -42,7 +56,10 @@ void audit(uint3 threadID:SV_DispatchThreadID){
             float4 x=delta[3*i+r];
             if(!finite4(x)||x.w!=0||(fixedVertex&&any(x!=0)))reject(1u<<28);
         }
+        if(drive.x==0 && (any(asuint(oldSurface[dims.x+i])!=asuint(p)) ||
+                           any(asuint(oldSurface[i])!=asuint(p+d))))reject(1u<<30);
         realized[i]=p+d;
+        realized[dims.x+i]=p;
     }
 }
 

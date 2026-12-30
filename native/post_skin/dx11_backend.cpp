@@ -49,7 +49,9 @@ bool valid_group(const Recording &r,const gpu::Stamp &prior) noexcept {
     return gpu_mode(m) && r.gpu_slots_verified && s.owner==m.owner_token &&
         s.topology==m.topology_generation && s.palette==m.palette_generation &&
         s.vertices==m.vertex_count && s.pose==r.pose_token && s.passes==m.required_passes &&
-        s.tick>prior.tick && s.frame && s.frame>=prior.frame && s.pose>=prior.pose &&
+        (s.tick>prior.tick || (s.tick && s.tick==prior.tick && s.frame>prior.frame &&
+                                s.pose==prior.pose && s.contact==prior.contact)) &&
+        s.frame && s.frame>=prior.frame && s.pose>=prior.pose &&
         s.contact && s.contact>=prior.contact && s.group>prior.group && s.draw>prior.draw;
 }
 bool input_view(ID3D11Device *d,ID3D11ShaderResourceView *view,DXGI_FORMAT format,

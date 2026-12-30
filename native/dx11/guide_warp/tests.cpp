@@ -193,6 +193,39 @@ int run_case(const ts4hp::EngineApi *api,u32 ordinal,u32 vertices,u32 triangles,
         }
     }
     CHECK(moving);
+    // Same simulation tick with a new camera frame. No elapsed time,
+    // no extra impulse. The complete residual must survive bit for bit.
+    request.options.dt=0;
+    request.stamp={17,245,246,245,18,19,246,245,246,vertices,72};
+    Output hold{pose.srv.Get(),guard.srv.Get(),vertices,0,246,246,245,axes.srv.Get(),c.Get(),17,18,19,245};
+    u32 holdGate[16]={0,246,0,vertices};
+    std::memcpy(holdGate+4,&request.stamp,48);
+    c->UpdateSubresource(guard.data.Get(),0,nullptr,holdGate,0,0);
+    Correction stable;
+    auto stale=request;
+    ++stale.stamp.contact;
+    CHECK(!solver.step(hold,stale,stable));
+    capsule[8]+=.01f;
+    CHECK(!solver.step(hold,request,stable));
+    capsule[8]=capsule[0];
+    CHECK(solver.step(hold,request,stable));
+    u32 frozen[21]{};
+    CHECK(status.get(c.Get(),stable.guard,frozen,sizeof(frozen)));
+    CHECK(!frozen[0]&&!std::memcmp(frozen+1,&request.stamp,80));
+    std::vector<float> paused(deltas.size());
+    CHECK(readback.get(c.Get(),stable.deltas,paused.data(),vertices*48));
+    CHECK(!std::memcmp(paused.data(),deltas.data(),vertices*48));
+    ++hold.draw;++hold.frame;
+    ++request.stamp.draw;++request.stamp.group;++request.stamp.frame;
+    ++holdGate[1];std::memcpy(holdGate+4,&request.stamp,48);
+    c->UpdateSubresource(guard.data.Get(),0,nullptr,holdGate,0,0);
+    native[0]+=.0001f;
+    c->UpdateSubresource(pose.data.Get(),0,nullptr,native.data(),0,0);
+    CHECK(solver.step(hold,request,stable));
+    CHECK(status.get(c.Get(),stable.guard,frozen,sizeof(frozen)));
+    CHECK((frozen[0]&(1u<<30))!=0);
+    for(u32 k=1;k<21;++k)CHECK(frozen[k]==0);
+    std::printf("HELD ordinal=%u same_tick=exact stale_pose=native changed_contact=refused\n",ordinal);
     std::printf("PACKED ordinal=%u collapsed=%zu steps=4 moving=%u\n",ordinal,collapsed.size(),moving);
     std::fflush(stdout);
     return 0;

@@ -83,6 +83,11 @@ def parse_cases(stdout):
 
 def verify_results(stdout, rows, pins):
     mode = b"engine_v1" if pins else b"standalone"
+    held = [line for line in stdout.splitlines() if line.startswith(b"HELD ")]
+    ea.require(held == [f"HELD ordinal={i} same_tick=exact stale_pose=native changed_contact=refused".encode()
+                        for i in range(12)], "Missing pause or stale-pose controls")
+    for row in rows:
+        row.update(held_exact=True, stale_pose_native=True, changed_contact_refused=True)
     packed = re.findall(rb"^PACKED ordinal=(\d+) collapsed=(\d+) steps=4 moving=(\d+)\r?$",
                         stdout, re.MULTILINE)
     ea.require(len(packed) == 12, "Missing packed motion controls")

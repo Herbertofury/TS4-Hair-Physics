@@ -48,7 +48,7 @@ def parse(stdout, pins, pairs, scene, shadow_first=False):
     ea.require(scenes == expected, "Unexpected scene test coverage")
     measured = [line for line in lines if line.startswith("ENGINE_STEP ")]
     summaries = [line for line in lines if line.startswith("ENGINE_SCENE ")]
-    ea.require(len(measured) == 4 * len(expected) and len(summaries) == len(expected),
+    ea.require(len(measured) == 6 * len(expected) and len(summaries) == len(expected),
                "Incomplete scene measurement")
     paired = [line for line in lines if line.startswith("ENGINE_PAIR_STEP ")]
     pair_results = [line for line in lines if line.startswith("ENGINE_PAIR ")]
@@ -72,8 +72,8 @@ def parse(stdout, pins, pairs, scene, shadow_first=False):
                    scene_verified=scene)
         if row["scene_verified"]:
             ticks = []
-            for tick, line in enumerate(measured[4*ordinal:4*ordinal+4], 1):
-                m = re.fullmatch(r"ENGINE_STEP tick=(\d+) vertex=(\d+) tip=([01]) IA=(\d+) GS=(\d+) "
+            for tick, line in enumerate(measured[6*ordinal:6*ordinal+6], 1):
+                m = re.fullmatch(r"ENGINE_STEP frame=(\d+) vertex=(\d+) tip=([01]) IA=(\d+) GS=(\d+) "
                                  r"displacement=([0-9.e+-]+) native_error=([0-9.e+-]+)", line)
                 ea.require(m, "Invalid pixel readback")
                 actual, vertex, tip, ia, gs = map(int, m.groups()[:5])
@@ -81,30 +81,33 @@ def parse(stdout, pins, pairs, scene, shadow_first=False):
                 ea.require(tick == actual and (tick != 3) == bool(tip) and vertex < row["vertices"]
                            and ia == gs == row["triangles"] and 0 <= error < 1e-5
                            and 0 <= displacement < .1, "Invalid draw or corner measurement")
-                ticks.append(dict(tick=tick, vertex=vertex, tip=bool(tip), triangles=ia,
+                ticks.append(dict(frame=tick, tick=tick-int(tick>=5), vertex=vertex, tip=bool(tip),
+                                  triangles=ia, dt=0. if tick==5 else 1./60 if tick==6 else 1./120,
                                   displacement_m=displacement, reference_error_m=error))
             peak = max(t["displacement_m"] for t in ticks if t["tip"])
             root = ticks[2]["displacement_m"]
             ea.require(len({t["vertex"] for t in ticks if t["tip"]}) == 1
                        and ticks[0]["displacement_m"] < 1e-6 and peak > 1e-5 and
+                       abs(ticks[3]["displacement_m"]-ticks[4]["displacement_m"]) < 1e-5
+                       and min(t["displacement_m"] for t in ticks[4:]) > 1e-5 and
                        root < 1e-5 and peak > 5 * root, "Corner motion did not qualify")
-            m = re.fullmatch(r"ENGINE_SCENE vertices=(\d+) triangles=(\d+) ticks=4 tip=([0-9.e+-]+) "
+            m = re.fullmatch(r"ENGINE_SCENE vertices=(\d+) triangles=(\d+) frames=6 ticks=5 tip=([0-9.e+-]+) "
                              r"root=([0-9.e+-]+) native_error=([0-9.e+-]+) PASS", summaries[ordinal])
             ea.require(m and (int(m[1]), int(m[2])) == (row["vertices"], row["triangles"])
                        and (float(m[3]), float(m[4]), float(m[5])) ==
                        (peak, root, max(t["reference_error_m"] for t in ticks)),
                        "Scene summary does not agree with draw readbacks")
             if shadow_first:
-                for t, command in zip(ticks, paired[4*ordinal:4*ordinal+4]):
+                for t, command in zip(ticks, paired[6*ordinal:6*ordinal+6]):
                     tri = t["triangles"]
                     t["first_recorded"] = 931 if t["tick"] == 1 else 992
-                    ea.require(command == f"ENGINE_PAIR_STEP tick={t['tick']} recorded={t['first_recorded']} first=931 second=992 "
+                    ea.require(command == f"ENGINE_PAIR_STEP frame={t['frame']} recorded={t['first_recorded']} first=931 second=992 "
                                f"shadow_IA={tri} shadow_GS={tri} visible_IA={tri} visible_GS={tri}",
                                "Unexpected stage order or geometry count")
                 summary = summaries[ordinal].replace("ENGINE_SCENE ", "ENGINE_PAIR ").replace(
-                    "ticks=4 ", "ticks=4 producer=931 consumer=992 lists=8 reversed_rejected=1 ")
+                    "ticks=5 ", "ticks=5 producer=931 consumer=992 lists=12 reversed_rejected=1 ")
                 ea.require(pair_results[ordinal] == summary, "Paired stage results disagree")
-                row.update(stages=[931, 992], command_lists=8, reversed_order_rejected=True)
+                row.update(stages=[931, 992], command_lists=12, reversed_order_rejected=True)
             else:
                 row.update(stages=[992])
             row.update(scene_ib_width=2, measured_steps=ticks, peak_tip_m=peak, root_delta_m=root)

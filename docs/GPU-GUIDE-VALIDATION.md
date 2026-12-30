@@ -11,12 +11,18 @@ the separate observation bundle. No replacement is enabled in that bundle.
 2. Decode the current base and morph streams, scale and object range on
    the recording lane. VS933 and VS992 also supply the normal and tangent
    basis. A pose is consumed on its own context, owner, topology, palette,
-   frame, pose generation and tick.
+   frame, pose generation and tick. A shadow-first VS931/992 pair may
+   use the VS931 range for the basis only after verifying equivalent
+   streams and transform evidence in both lists.
 3. Read the effective per-Sim and style settings in one nonblocking read.
    Global disable wins over the editable local override. Missing controls
    or a disabled scope suspend the configured path. On resume the next
    accepted step initializes the new rest pose without a velocity impulse.
-4. Advance the guides by one fixed 1/120 second step. Preserve moving pins.
+4. Advance each verified interval with steps no longer than 1/120 s.
+   The caller supplies elapsed pose time and continuous native and collider
+   trajectories. Linear intervals longer than one step use up to eight
+   substeps. Check swept contact at each substep and across the two
+   displayed endpoints. Refuse gaps above 1/15 s. Preserve moving pins.
    Estimate the ponytail angular response from the current chain moments.
    Project contacts against moving capsules. Reconstruct followers and
    resist triangle inversion with linked seam copies. Only an unchanged
@@ -29,6 +35,21 @@ the separate observation bundle. No replacement is enabled in that bundle.
    the GPU result. A mismatched group returns the native attributes.
    The backend consumes a guarded packet through a single-use draw ticket
    and restores the prior geometry shader resources and constant ranges.
+
+## Timing and held poses
+
+The detached timing test drives 20 cm and 40 cm guides through a linear
+translation and stop, followed by a four-second observation including
+settling. At 30 and 60 Hz, shared samples matched 120 Hz exactly on this
+fixture. At 144 Hz the largest RMS deviation was 0.0044 mm. The 120 Hz
+periods were 0.722 and 1.053 seconds. This checks simulation time only.
+
+Camera-only presentation uses zero elapsed time and the previous pose,
+tick and contact generation. New frame and draw tokens are still required.
+The renderer reuses the prior solver state, recomputes surface corrections,
+rechecks contact and compares the native and realized endpoints with the
+prior page before publication. A moved collider or a changed point fails
+this check. The presentation cannot advance the physics clock.
 
 ## Verification boundaries
 
