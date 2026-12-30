@@ -1,3 +1,6 @@
+#include <cstring>
+#include "../skin_identity.hpp"
+#include "../sample_window.hpp"
 #include "../async_pose.hpp"
 #include "../history_bridge.hpp"
 #include <string>
@@ -19,6 +22,35 @@ bool next_frame(ID3D11Device *d){
     return ok;
 }
 int main(){
+    {
+        using ts4hp::capture::skin_pattern;
+        unsigned char v[72]{},a[16]{},b[16]{};
+        size_t len=0;
+        v[20]=v[56]=7;v[21]=3;v[24]=200;v[25]=55;v[60]=255;
+        TEST(skin_pattern(v,72,a,16,len)&&len==16);
+        v[20]=v[56]=12;v[21]=9;v[22]=255;
+        TEST(skin_pattern(v,72,b,16,len)&&std::memcmp(a,b,len)==0);
+        v[56]=9;
+        TEST(skin_pattern(v,72,b,16,len)&&std::memcmp(a,b,len)!=0);
+        v[56]=61;
+        TEST(!skin_pattern(v,72,b,16,len)&&!len);
+        TEST(!skin_pattern(v,71,b,16,len)&&!len);
+        TEST(!skin_pattern(v,72,b,15,len)&&!len);
+    }
+    ts4hp::capture::SampleWindow sampling;
+    unsigned first=0,second=0;
+    for(unsigned t=1;t<12000;++t){
+        for(unsigned lane=0;lane<4;++lane){
+            if(sampling.due(t,10,20,3510,992)){
+                ++first;sampling.sampled(t,10,20,3510,992);
+            }
+            if(t>=10000 && sampling.due(t,12,22,9636,992)){
+                ++second;sampling.sampled(t,12,22,9636,992);
+            }
+        }
+    }
+    TEST(first==6 && second==3);
+
     ComPtr<ID3D11Device> d;
     ComPtr<ID3D11DeviceContext> a,b;
     ComPtr<ID3D11DeviceContext1> c;

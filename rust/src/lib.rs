@@ -23,4 +23,5 @@ pub mod instance;
 
 pub mod post_skin;
 pub mod skin;
+pub mod captured_pose;
 pub mod settings;

@@ -88,6 +88,25 @@ pub const LAYOUT: [Element<'static>; 8] = [
     element("TANGENT", 0, 28, 32),
 ];
 
+/// Actual 36+16-byte IA declaration on the installed CAS draw. IA semantic
+/// binding order differs from the shader register order and earlier fixtures.
+pub const CAS_LAYOUT: [Element<'static>; 11] = [
+    LAYOUT[0],
+    LAYOUT[1],
+    LAYOUT[2],
+    LAYOUT[3],
+    element("BLENDINDICES", 0, 30, 20),
+    element("BLENDWEIGHT", 0, 28, 24),
+    element("TANGENT", 0, 28, 28),
+    element("COLOR", 1, 28, 32),
+    MORPH_POSITION,
+    MORPH_NORMAL,
+    Element {
+        slot: 1,
+        ..element("COLOR", 0, 28, 12)
+    },
+];
+
 const MORPH_POSITION: Element<'static> = Element {
     slot: 1,
     ..element("POSITION", 1, 13, 0)
@@ -260,7 +279,12 @@ fn validate(input: &Input<'_>, morph: Option<Morph<'_>>, count: usize) -> Result
         if !(8..consumed).all(|i| row(extra.cb4, 16 * i).into_iter().all(f32::is_finite)) {
             return Err(Error::Constants);
         }
-        if matches!(shader, 931 | 933 | 992) || input.layout.len() == 10 {
+        if input.layout.len() == CAS_LAYOUT.len() {
+            if extra.stride != 16 {
+                return Err(Error::Layout);
+            }
+            &CAS_LAYOUT
+        } else if matches!(shader, 931 | 933 | 992) || input.layout.len() == 10 {
             &MORPH_TANGENT_LAYOUT
         } else {
             &MORPH_LAYOUT
@@ -331,6 +355,11 @@ impl Scratch {
 
     fn evaluate(&mut self, input: Input<'_>, morph: Option<Morph<'_>>) -> Result<Pose<'_>, Error> {
         let shader = validate(&input, morph, self.positions.len())?;
+        let joints_offset = if input.layout.len() == CAS_LAYOUT.len() {
+            20
+        } else {
+            24
+        };
         let has_normal = !matches!(shader, 900 | 931);
         let has_tangent = matches!(shader, 924 | 933 | 978 | 992);
         let palette_offset = if has_normal { 128 } else { 64 };
@@ -352,12 +381,12 @@ impl Scratch {
             let mut joints = [0usize; 4];
             let mut total = 0u16;
             for lane in 0..4 {
-                let joint = packed[24 + lane] as usize;
+                let joint = packed[joints_offset + lane] as usize;
                 if joint >= JOINTS {
                     return Err(Error::Palette);
                 }
                 let bit = 1u64 << joint;
-                let byte = packed[28 + lane];
+                let byte = packed[joints_offset + 4 + lane];
                 let weight = byte as f32 / 255.;
                 if weight != source.weights[lane] {
                     return Err(Error::Weights);
@@ -423,7 +452,7 @@ impl Scratch {
             if normal.dot(normal) <= 1e-12 {
                 return Err(Error::Basis);
             }
-            let tangent = unpack(packed, 32) * (255. / 127.)
+            let tangent = unpack(packed, joints_offset + 8) * (255. / 127.)
                 - Vec3::new(128. / 127., 128. / 127., 128. / 127.);
             if has_tangent && !consistent_basis(normal, tangent) {
                 return Err(Error::Basis);
@@ -457,6 +486,131 @@ impl Scratch {
             shader,
         })
     }
+}
+
+/// A past D3D11 submission with no established GEOM or actor. Only a
+/// statistical summary may leave this lane. Never construct Input, Pose,
+/// HairIdentity or a solver frame using this evidence.
+pub(crate) struct Historical<'a> {
+    pub stage: u32,
+    pub digest: [u8; 32],
+    pub shader_bytes: usize,
+    pub vb0: &'a [u8],
+    pub vb1: &'a [u8],
+    pub cb0: &'a [u8],
+    pub cb1: &'a [u8],
+    pub cb4: &'a [u8],
+}
+
+pub(crate) fn summarize_submission(
+    sample: Historical<'_>,
+) -> Result<crate::captured_pose::Stats, Error> {
+    // Match both the exact stage and the actual submitted DXBC. The
+    // observer independently verifies all CAS_LAYOUT fields at capture.
+    let (palette_offset, logical_size) = match (sample.stage, sample.digest, sample.shader_bytes) {
+        (900, VS900, 1724) | (931, VS931, 1756) => (64, 2944),
+        (902, VS902, 3140) => (128, 3008),
+        (933, VS933, 3648) | (967, VS967, 3624) => (128, 3024),
+        (992, VS992, 4024) => (128, 3040),
+        _ => return Err(Error::Stage),
+    };
+    let count = sample.vb0.len() / STRIDE;
+    if !(1..=250_000).contains(&count)
+        || count * STRIDE != sample.vb0.len()
+        || count * 16 != sample.vb1.len()
+        || sample.cb0.len() != 3072
+        || sample.cb1.len() != 16
+        || sample.cb4.len() != 208
+    {
+        return Err(Error::Extent);
+    }
+    let shadow = palette_offset == 64;
+    let shadow_end = if shadow { 12 } else { 11 };
+    let world = transform(sample.cb0, 0);
+    if row(sample.cb1, 0) != [32767., 1., 1., 32767.]
+        || row(sample.cb0, 48) != [0., 0., 0., 1.]
+        || !valid_rows(&world)
+        || !(0..palette_offset / 16)
+            .chain(palette_offset / 16 + 180..logical_size / 16)
+            .all(|i| row(sample.cb0, 16 * i).into_iter().all(f32::is_finite))
+        || !(8..shadow_end).all(|i| row(sample.cb4, 16 * i).into_iter().all(f32::is_finite))
+    {
+        return Err(Error::Constants);
+    }
+    let mut result = crate::captured_pose::Stats {
+        stage: sample.stage,
+        vertex_count: count as u32,
+        used_palette: 0,
+        digest: 0xcbf29ce484222325,
+        minimum: [f32::INFINITY; 3],
+        maximum: [f32::NEG_INFINITY; 3],
+    };
+    let mut matrices = [[[0.; 4]; 3]; JOINTS];
+    let mut read = 0u64;
+    for (packed, morph) in sample
+        .vb0
+        .chunks_exact(STRIDE)
+        .zip(sample.vb1.chunks_exact(16))
+    {
+        let mut blended = [[0.; 4]; 3];
+        let mut sum = 0u16;
+        // Match the actual VS multiply and add order. Referenced padding rows
+        // are still read by the shader, even when their weight is zero.
+        for lane in [1, 0, 2, 3] {
+            let slot = packed[20 + lane] as usize;
+            if slot >= JOINTS {
+                return Err(Error::Palette);
+            }
+            let bit = 1u64 << slot;
+            if read & bit == 0 {
+                let matrix = transform(sample.cb0, palette_offset + 48 * slot);
+                if !matrix.iter().flatten().all(|x| x.is_finite()) {
+                    return Err(Error::Constants);
+                }
+                matrices[slot] = matrix;
+                read |= bit;
+            }
+            let raw = packed[24 + lane];
+            if raw == 0 {
+                continue;
+            }
+            if result.used_palette & bit == 0 && !valid_rows(&matrices[slot]) {
+                return Err(Error::Constants);
+            }
+            result.used_palette |= bit;
+            sum += u16::from(raw);
+            let weight = f32::from(raw) / 255.;
+            for (dst, src) in blended
+                .iter_mut()
+                .flatten()
+                .zip(matrices[slot].iter().flatten())
+            {
+                *dst += *src * weight;
+            }
+        }
+        if !(250..=260).contains(&sum) {
+            return Err(Error::Weights);
+        }
+        if !valid_rows(&blended) {
+            return Err(Error::Basis);
+        }
+        let local = apply(&blended, position(packed) + position(morph), true);
+        let world_point = apply(&world, local, true);
+        if !world_point.finite() {
+            return Err(Error::Position);
+        }
+        for (axis, value) in [world_point.x, world_point.y, world_point.z]
+            .into_iter()
+            .enumerate()
+        {
+            result.minimum[axis] = result.minimum[axis].min(value);
+            result.maximum[axis] = result.maximum[axis].max(value);
+            for byte in value.to_le_bytes() {
+                result.digest = (result.digest ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+            }
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -725,6 +879,85 @@ mod tests {
                     assert!(pose.tangents.is_empty());
                 }
             }
+        }
+    }
+
+    #[test]
+    fn actual_cas_vertex_binding_ignores_both_color_channels() {
+        let mut f = Fixture::new();
+        for row in f.vertices.chunks_exact_mut(STRIDE) {
+            row.copy_within(24..36, 20);
+            row[32..].copy_from_slice(&[7, 45, 60, 255]);
+        }
+        let mut extra = [0u8; 64];
+        for row in extra.chunks_exact_mut(16) {
+            row.copy_from_slice(&[0, 4, 0, 248, 0, 2, 0, 0, 155, 100, 128, 0, 255, 200, 1, 235]);
+        }
+        let mut cb0 = [0u8; 3072];
+        cb0[..3024].copy_from_slice(&f.cb0);
+        let mut cb4 = [0; 208];
+        for i in 0..4 {
+            put(&mut cb4, 32 + 5 * i, 1.);
+        }
+        let morph = Morph {
+            vertices: &extra,
+            stride: 16,
+            cb4: &cb4,
+        };
+        let mut scratch = Scratch::new(4).unwrap();
+        for (shader_sha256, shader_bytes) in [
+            (VS992, 4024),
+            (VS933, 3648),
+            (VS967, 3624),
+            (VS902, 3140),
+            (VS900, 1724),
+            (VS931, 1756),
+        ] {
+            if shader_bytes < 2000 {
+                cb0[64..2944].copy_from_slice(&f.cb0[128..3008]);
+            }
+            let input = Input {
+                shader_sha256,
+                shader_bytes,
+                layout: &CAS_LAYOUT,
+                cb0: &cb0,
+                ..f.input()
+            };
+            let pose = scratch.decode_morph(input, morph).unwrap();
+            close(pose.positions[0], Vec3::new(-0.25, -0.75, 0.0625));
+            if !pose.tangents.is_empty() {
+                close(pose.tangents[0], Vec3::new(1., 0., 0.));
+            }
+            if !pose.normals.is_empty() {
+                close(pose.normals[0], Vec3::new(0.2092994, -0.2018243, 0.9567971));
+            }
+            let mut invalid = CAS_LAYOUT;
+            invalid[4].offset = 24;
+            assert_eq!(
+                scratch
+                    .decode_morph(
+                        Input {
+                            layout: &invalid,
+                            ..input
+                        },
+                        morph
+                    )
+                    .unwrap_err(),
+                Error::Layout
+            );
+            assert_eq!(
+                scratch
+                    .decode_morph(
+                        input,
+                        Morph {
+                            vertices: &extra[..48],
+                            stride: 12,
+                            ..morph
+                        }
+                    )
+                    .unwrap_err(),
+                Error::Layout
+            );
         }
     }
 

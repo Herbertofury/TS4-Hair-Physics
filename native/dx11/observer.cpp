@@ -161,7 +161,7 @@ template<class T,size_t N> struct Cache {
     }
     void put(T value){visit(value.id,[&](T &r){r=value;});}
 };
-struct Stage {u64 id{};u32 ref{};Digest hash{};};
+struct Stage {u64 id{};u32 ref{};Digest hash{};u32 bytes{};};
 struct Layout {u64 id{},serial{};char text[476]{};};
 Cache<Layout,2048> layouts;
 struct Batch {u64 id{},serial{},samples{},events{},historical{};};
@@ -339,6 +339,14 @@ void draw(C *ctx,u32 count,u32 instances,u32 first,int base,u32 start){
             return Part{reinterpret_cast<u64>(s->bound[i]),revision,UINT(offset),length?UINT(length):UINT(desc.ByteWidth-offset)};
         };
         Request r{};
+        const auto layout=layouts.get(s->layout);
+        constexpr char cas[]=
+            "POSITION0:13@0+0:0:0,NORMAL0:28@0+8:0:0,TEXCOORD0:37@0+12:0:0,TEXCOORD1:37@0+16:0:0,"
+            "BLENDINDICES0:30@0+20:0:0,BLENDWEIGHT0:28@0+24:0:0,TANGENT0:28@0+28:0:0,COLOR1:28@0+32:0:0,"
+            "POSITION1:13@1+0:0:0,NORMAL1:28@1+8:0:0,COLOR0:28@1+12:0:0,";
+        r.cas_layout=layout.serial && s->morph_stride==16 && !std::strcmp(layout.text,cas);
+        r.shader_size=vs.bytes;
+        std::memcpy(r.shader_digest,vs.hash.text,sizeof(r.shader_digest));
         r.batch=s->batch;r.ordinal=number;r.draw=seq++;
         r.creation=s->cb.lifetime;r.revision=cb.generation;
         r.mapped=cb.generation;r.unmapped=cb.unmap;r.bound=s->cb.serial;
@@ -529,7 +537,7 @@ HRESULT STDMETHODCALLTYPE vertex_shader(D *d,const void *bytes,SIZE_T n,ID3D11Cl
     auto hr=methods.CreateVertexShader(d,bytes,n,link,out);
     if(observing() && SUCCEEDED(hr) && out && *out && n<=65536) {
         auto hash=sha(bytes,n);
-        stages.put({reinterpret_cast<u64>(*out),ts4hp::observed_stage(n,hash.text),hash});
+        stages.put({reinterpret_cast<u64>(*out),ts4hp::observed_stage(n,hash.text),hash,static_cast<u32>(n)});
     }
     return hr;
 }

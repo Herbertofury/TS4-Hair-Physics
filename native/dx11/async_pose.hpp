@@ -30,6 +30,9 @@ struct Source {
     u64 used_joints{};
     u64 ordinal{};
     u32 index_count{},index_width{},morph_stride{};
+    u32 shader_size{},cas_layout{};
+    char shader_digest[65]{};
+
 };
 struct HistoricalPose {
     Source source{};

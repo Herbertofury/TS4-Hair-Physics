@@ -7,6 +7,8 @@ struct Part {u64 address{},revision{};u32 offset{},bytes{};};
 struct Request {
     u64 batch{},ordinal{},draw{},creation{},revision{},mapped{},unmapped{},bound{};
     u32 first{},count{},shader{},mode{},index_count{},index_width{},morph_stride{};
+    u32 shader_size{},cas_layout{};
+    char shader_digest[65]{};
     u64 cb{};
     Part ib{},vb{},morph{},cb1{},cb4{};
 };

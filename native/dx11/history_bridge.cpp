@@ -1,7 +1,14 @@
 #include "history_bridge.hpp"
 #include "async_pose.hpp"
+#include "sample_window.hpp"
+#include "skin_identity.hpp"
+#include <bcrypt.h>
 #include <cstdio>
 #include <memory>
+#include <cstring>
+#ifdef THP_CAPTURED_POSE
+#include "../../include/hair/captured_pose.h"
+#endif
 namespace ts4hp::capture {
 using namespace history;
 namespace {
@@ -17,9 +24,10 @@ struct Lane {
     std::atomic_bool ready{};
     std::unique_ptr<Payload> data;
     HistoricalPose result{};
-    std::atomic<u64> cooldown[512]{};
+
 };
 Lane lanes[4];
+SampleWindow window;
 std::atomic<u64> queued{},invalid{},issued{},collected{},stale{};
 u64 tick(){return GetTickCount64()/16+1;}
 Lane *lookup(void *context,bool claim){
@@ -60,15 +68,17 @@ bool record(void *context,const Request &r) noexcept {
     auto *l=lookup(context,true);
     if(!l || l->status.load(std::memory_order_acquire)!=2)return false;
     const auto time=tick();
-    const auto hash=(r.index_count^(r.ib.address>>4)^(r.vb.address>>12)^r.shader)%std::size(l->cooldown);
-    if(time<l->cooldown[hash].load())return false;
+    if(!window.due(time,r.ib.address,r.vb.address,r.index_count,r.shader))return false;
     Source proof{l->domain,time,r.batch,r.draw,r.creation,r.revision,r.mapped,r.unmapped,r.bound,
         0,r.first,r.count,r.shader,static_cast<D3D11_MAP>(r.mode),0,r.ordinal,r.index_count,r.index_width,r.morph_stride};
+    proof.shader_size=r.shader_size;
+    proof.cas_layout=r.cas_layout;
+    std::memcpy(proof.shader_digest,r.shader_digest,sizeof(proof.shader_digest));
     Geometry g{buffer(r.ib.address),buffer(r.vb.address),r.ib.revision,r.vb.revision,
         r.ib.offset,r.ib.bytes,r.vb.offset,r.vb.bytes,extra(r.morph),extra(r.cb1),extra(r.cb4)};
     auto result=l->queue.record(l->recorder.Get(),buffer(r.cb),proof,&g);
-    if(result==Result::ok){++queued;l->cooldown[hash]=time+(r.shader==5634?3600:240);return true;}
-    if(result==Result::invalid){++invalid;l->cooldown[hash]=time+120;}
+    if(result==Result::ok){++queued;window.sampled(time,r.ib.address,r.vb.address,r.index_count,r.shader);return true;}
+    if(result==Result::invalid){++invalid;window.sampled(time,r.ib.address,r.vb.address,r.index_count,r.shader);}
     return false;
 }
 void seal(void *context,u64 batch,void *list) noexcept {
@@ -95,6 +105,8 @@ void executed(void *immediate,void *list,u64 batch,u64 serial) noexcept {
 }
 void service(void(*log)(const char*),bool stopping) noexcept {
     static unsigned ticks=0;
+    // One service thread owns this scratch. No allocation or hashing in draw.
+    static std::array<unsigned char,Payload::vb_max/36*8> skin_scratch{};
     for(auto &l:lanes){
         if(l.status.load()==1 && !stopping){
             l.data.reset(new(std::nothrow) Payload);
@@ -107,13 +119,33 @@ void service(void(*log)(const char*),bool stopping) noexcept {
             const auto &r=l.result;
             const auto &s=r.source;
             if(fingerprint(r,*l.data,d)){
-                char line[1024]{};
+                size_t length=0;
+                Digests::Digest weights{};
+                const bool exact=s.cas_layout && skin_pattern(l.data->vertices.data(),r.vertex_bytes,
+                    skin_scratch.data(),skin_scratch.size(),length) &&
+                    BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,skin_scratch.data(),
+                        static_cast<ULONG>(length),weights.data(),32)>=0;
+                char line[1280]{};
+#ifdef THP_CAPTURED_POSE
+                if(s.cas_layout && s.shader_size && r.vertex_bytes%36==0 && r.morph_bytes/16==r.vertex_bytes/36){
+                    const auto &p=*l.data;
+                    thp_captured_input_v1 input{s.shader,r.vertex_bytes/36,p.vertices.data(),p.morph.data(),
+                        p.constants.data(),p.cb1.data(),p.cb4.data(),r.vertex_bytes,r.morph_bytes,
+                        Payload::cb_size,r.cb1_bytes,r.cb4_bytes,s.shader_digest,s.shader_size,s.cas_layout};
+                    thp_captured_stats_v1 result{};
+                    const auto code=thp_captured_pose_v1(&input,&result);
+                    std::snprintf(line,sizeof(line),
+                        "THP_POSE ordinal=%llu batch=%llu exec=%llu rc=%u vs=%u vertices=%u palette=%llx digest=%llx current=0",
+                        s.ordinal,s.batch,r.execution,code,result.stage,result.vertex_count,result.used_palette,result.digest);
+                    log(line);
+                }
+#endif
                 std::snprintf(line,sizeof(line),
-                    "THP_HISTORY ordinal=%llu batch=%llu exec=%llu lane=%llu delay_ticks16=%llu vs=%u count=%u width=%u cb_offset=%u cb_owner=%llu mode=%u cb_sha=%s ib_bytes=%u index_sha=%s vb_bytes=%u vertex_sha=%s morph_stride=%u morph_bytes=%u morph_sha=%s cb1_bytes=%u cb1_sha=%s cb4_bytes=%u cb4_sha=%s current=0 identity_unqualified=1",
+                    "THP_HISTORY ordinal=%llu batch=%llu exec=%llu lane=%llu delay_ticks16=%llu vs=%u count=%u width=%u cb_offset=%u cb_owner=%llu mode=%u cb_sha=%s ib_bytes=%u index_sha=%s vb_bytes=%u vertex_sha=%s morph_stride=%u morph_bytes=%u morph_sha=%s cb1_bytes=%u cb1_sha=%s cb4_bytes=%u cb4_sha=%s current=0 identity_unqualified=1 weight_pattern=%s",
                     s.ordinal,s.batch,r.execution,s.domain.context,r.read_frame-s.frame,s.shader,s.index_count,s.index_width,
                     s.first_constant*16,s.buffer_generation,unsigned(s.mode),Hex(d.constants).text,
                     r.index_bytes,Hex(d.indices).text,r.vertex_bytes,Hex(d.vertices).text,s.morph_stride,r.morph_bytes,
-                    Hex(d.morph).text,r.cb1_bytes,Hex(d.cb1).text,r.cb4_bytes,Hex(d.cb4).text);
+                    Hex(d.morph).text,r.cb1_bytes,Hex(d.cb1).text,r.cb4_bytes,Hex(d.cb4).text,exact?Hex(weights).text:"unknown");
                 log(line);
             }
             l.ready.store(false,std::memory_order_release);
