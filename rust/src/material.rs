@@ -265,6 +265,7 @@ pub struct WetnessState {
     config: WetnessConfig,
     mode: WetnessMode,
     auto_wetness: f64,
+    weather_drying: bool,
     contacts: [Option<ContactKey>; MAX_WET_CONTACTS],
     last_sequence: u64,
     needs_resync: bool,
@@ -284,6 +285,7 @@ impl WetnessState {
             config,
             mode: WetnessMode::Auto,
             auto_wetness: 0.0,
+            weather_drying: false,
             contacts: [None; MAX_WET_CONTACTS],
             last_sequence: 0,
             needs_resync: false,
@@ -374,6 +376,7 @@ impl WetnessState {
                     WetEventResult::AlreadyActive
                 } else if let Some(slot) = self.contacts.iter_mut().find(|s| s.is_none()) {
                     *slot = Some(event.key);
+                    self.weather_drying = false;
                     WetEventResult::Applied
                 } else {
                     self.needs_resync = true;
@@ -435,6 +438,7 @@ impl WetnessState {
             next[i] = Some(key);
         }
         self.contacts = next;
+        self.weather_drying = false;
         self.auto_wetness = f64::from(wetness);
         self.last_sequence = sequence;
         self.needs_resync = false;
@@ -454,6 +458,7 @@ impl WetnessState {
         }
         // Use f64 intermediate math and clamp once. Impossible elapsed values
         // were rejected above. No frame hitch or accumulated iteration count.
+        self.weather_drying = false;
         let amount = if self.active_contact_count() > 0 {
             f64::from(elapsed_seconds) / f64::from(self.config.seconds_to_wet)
         } else {
@@ -472,7 +477,7 @@ impl WetnessState {
             return None;
         }
         let wetness = self.effective_wetness();
-        if self.mode == WetnessMode::Auto && !self.needs_resync && self.active_contact_count() == 0 {
+        if self.mode == WetnessMode::Auto && !self.needs_resync && (self.active_contact_count() == 0 || self.weather_drying) {
             let root = wetness * wetness;
             Some((root + (wetness - root) * scalp_to_tip).clamp(0.0, 1.0))
         } else {
@@ -593,12 +598,82 @@ fn unit_interval(value: f32) -> bool {
     value.is_finite() && (0.0..=1.0).contains(&value)
 }
 
+/// Wetting rate for a verified interval of the simulation clock. Contacts
+/// already exclude dry pool edges, nearby fountains and unrelated actors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WeatherExposure {
+    Sheltered,
+    Rain,
+    HeavyRain,
+}
+
+impl WetnessState {
+    /// Use in place of advance when the game provides exact exposure and
+    /// elapsed Sim minutes. A weather change splits the interval at its event.
+    /// Contact identities dominate weather; a roof cannot block immersion.
+    pub fn advance_weather(
+        &mut self,
+        instance: WetInstanceId,
+        sequence: u64,
+        elapsed_sim_minutes: f64,
+        weather: WeatherExposure,
+    ) -> Result<(), WetnessError> {
+        if instance != self.instance { return Err(WetnessError::WrongInstance); }
+        if sequence == 0 || sequence <= self.last_sequence { return Err(WetnessError::Stale); }
+        if self.needs_resync { return Err(WetnessError::UnverifiedSnapshot); }
+        if !(0.0..=120.0).contains(&elapsed_sim_minutes) {
+            return Err(WetnessError::InvalidElapsed);
+        }
+        let contacts = self.contacts.iter().flatten();
+        let immersed = contacts.clone().any(|c| c.source != WetSource::Rain);
+        let has_rain = contacts.clone().any(|c| c.source == WetSource::Rain);
+        if !has_rain && weather != WeatherExposure::Sheltered {
+            return Err(WetnessError::UnverifiedSnapshot);
+        }
+        let minutes = if immersed { 2.0 } else {
+            match weather {
+                WeatherExposure::HeavyRain => 8.0,
+                WeatherExposure::Rain => 60.0,
+                WeatherExposure::Sheltered => -45.0,
+            }
+        };
+        self.weather_drying = !immersed && weather == WeatherExposure::Sheltered;
+        self.auto_wetness = (self.auto_wetness + elapsed_sim_minutes / minutes).clamp(0.,1.);
+        self.last_sequence = sequence;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn id(actor: u64) -> WetInstanceId {
         WetInstanceId { session: 1, actor, generation: 1 }
+    }
+
+    #[test]
+    fn verified_exposure_preserves_clock_and_umbrella_semantics() {
+        use WeatherExposure::*;
+        let mut a=state(1);
+        assert!(a.advance_weather(id(1),1,1.,Rain).is_err());
+        a.observe(event(1,1,WetSource::Rain,1,WetEventKind::ContactBegin));
+        a.advance_weather(id(1),2,15.,Rain).unwrap();
+        assert_eq!(a.effective_wetness(),0.25);
+        a.advance_weather(id(1),3,2.,HeavyRain).unwrap();
+        assert_eq!(a.effective_wetness(),0.5);
+        a.advance_weather(id(1),4,0.,HeavyRain).unwrap();
+        assert_eq!(a.effective_wetness(),0.5);
+        a.advance_weather(id(1),5,11.25,Sheltered).unwrap();
+        assert_eq!(a.effective_wetness(),0.25);
+        assert!(a.strand_wetness(0.) < a.strand_wetness(1.));
+        a.observe(event(1,6,WetSource::Pool,2,WetEventKind::ContactBegin));
+        a.advance_weather(id(1),7,1.,Sheltered).unwrap();
+        assert_eq!(a.effective_wetness(),0.75);
+        assert!(a.advance_weather(id(2),8,1.,Rain).is_err());
+        assert!(a.advance_weather(id(1),7,1.,Rain).is_err());
+        assert!(a.advance_weather(id(1),8,f64::NAN,Rain).is_err());
+        assert_eq!(a.effective_wetness(),0.75);
     }
 
     fn state(actor: u64) -> WetnessState {

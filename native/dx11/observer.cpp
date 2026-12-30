@@ -8,7 +8,8 @@
 #include <bcrypt.h>
 #include <MinHook.h>
 #include "observer_api.h"
-#include "../post_skin/pose_contract.hpp"
+#include "history_bridge.hpp"
+#include "../post_skin/stage_catalog.hpp"
 #include <atomic>
 #include <algorithm>
 #include <cstdio>
@@ -26,6 +27,7 @@ using B=ID3D11Buffer;
 using R=ID3D11Resource;
 using List=ID3D11CommandList;
 using Vs=ID3D11VertexShader;
+thread_local bool replaying=false;
 std::atomic_uint phase{},line_count{};
 std::atomic_uint64_t whole{},ranged{},invalid_range{},unmapped{},updates1{},map_types[5]{};
 std::atomic_uint64_t seq{1},draws{},deferred{},batches{},executed{},uploads{},maps{},filtered{},accepted{},loss{},hash_budget{};
@@ -48,7 +50,14 @@ void write_line(const char *str){
 DWORD WINAPI drain(void*){
     size_t i=0;
     for(unsigned tick=0;;++tick){
+#ifdef THP_HISTORY
+        const bool finish=WaitForSingleObject(done,25)!=WAIT_TIMEOUT;
+        replaying=true;
+        ts4hp::capture::service(write_line,finish);
+        replaying=false;
+#else
         const bool finish=WaitForSingleObject(done,250)!=WAIT_TIMEOUT;
+#endif
         while(i<std::size(lines)&&lines[i].ready.load(std::memory_order_acquire)){
             write_line(lines[i++].value);
         }
@@ -131,7 +140,7 @@ struct Buffer {
     u64 id{},generation{},mask{};
     u32 size{},role{},usage{},kind{};
     Digest hash{};
-    u64 lifetime{},owner{};
+    u64 lifetime{},owner{},unmap{};
     u32 left{},right{},mode{},slot{UINT32_MAX};
 };
 template<class T,size_t N> struct Cache {
@@ -153,13 +162,15 @@ template<class T,size_t N> struct Cache {
     void put(T value){visit(value.id,[&](T &r){r=value;});}
 };
 struct Stage {u64 id{};u32 ref{};Digest hash{};};
-struct Batch {u64 id{},serial{},samples{},events{};};
+struct Layout {u64 id{},serial{};char text[476]{};};
+Cache<Layout,2048> layouts;
+struct Batch {u64 id{},serial{},samples{},events{},historical{};};
 Cache<Buffer,32768> buffers;
 Cache<Stage,8192> stages;
 Cache<Batch,1024> lists;
 struct ConstantBinding {
     u64 id{},lifetime{},offset{},length{};
-    bool ranged{},valid{};
+    bool ranged{},valid{};u64 serial{};
 };
 constexpr size_t max_upload=1024*1024;
 struct CpuRange {
@@ -169,11 +180,27 @@ struct CpuRange {
 };
 CpuRange payloads[16];
 struct Context {
+    u64 captured{};
+#ifdef THP_HISTORY
+    // Retain only current binding references, never mapped source pointers.
+    B *bound[6]{};
+    void retain(unsigned i,B *b){
+        if(bound[i]==b)return;
+        if(b)ID3D11Buffer_AddRef(b);
+        if(bound[i])ID3D11Buffer_Release(bound[i]);
+        bound[i]=b;
+    }
+    void release(){for(unsigned i=0;i<6;++i)retain(i,nullptr);}
+#else
+    void retain(unsigned,B*){}
+    void release(){}
+#endif
     std::atomic_uintptr_t key{};
     u64 batch{},sampled{},events{},vs{},vb{},ib{};
     u32 width{},stride{},vo{},io{};
-    ConstantBinding cb{};
-    void reset(){batch=sampled=events=vs=vb=ib=0;stride=vo=io=width=0;cb={};}
+    ConstantBinding cb{},cb1{},cb4{};
+    u64 morph{},layout{}; u32 morph_stride{},morph_offset{};
+    void reset(){release();captured=0;batch=sampled=events=vs=vb=ib=0;stride=vo=io=width=0;cb=cb1=cb4={};morph=layout=0;morph_stride=morph_offset=0;}
 };
 Context contexts[128]{};
 Context *state(C *ctx){
@@ -241,30 +268,36 @@ void end_map(C *c,R *dst,UINT sub){
     const auto key=reinterpret_cast<u64>(dst);
     buffers.visit(key,[&](Buffer &b){
         if(b.id!=key || b.kind!=4 || b.owner!=reinterpret_cast<u64>(c))return;
-        b.kind=5;
+        b.kind=5;b.unmap=seq++;
         if(b.role==D3D11_BIND_CONSTANT_BUFFER)++unmapped;
     });
 }
 void constants(C *c,UINT first,UINT n,B *const *buf,const UINT *starts,const UINT *lengths){
-    if(first||!n)return;
+    if(!n||first>4)return;
     auto *s=state(c);if(!s)return;
-    s->cb={};
-    if(!buf||!buf[0])return;
-    auto &r=s->cb;
-    r.id=reinterpret_cast<u64>(buf[0]);
+    auto bind=[&](UINT slot,ConstantBinding &r){
+    if(first>slot || slot-first>=n)return;
+    r={};
+    const auto i=slot-first;
+    s->retain(slot==0?0:slot==1?4:5,buf?buf[i]:nullptr);
+    r.serial=seq++;
+    if(!buf||!buf[i])return;
+    r.id=reinterpret_cast<u64>(buf[i]);
     D3D11_BUFFER_DESC desc{};
-    ID3D11Buffer_GetDesc(buf[0],&desc);
+    ID3D11Buffer_GetDesc(buf[i],&desc);
     auto b=buffers.get(r.id);
     r.lifetime=b.lifetime;
     r.ranged=starts||lengths;
-    if(r.ranged)++ranged;else ++whole;
+    if(!slot){if(r.ranged)++ranged;else ++whole;}
     // D3D11.1 first/count are measured in 16-byte shader constants.
-    r.offset=starts?u64(starts[0])*16:0;
-    r.length=lengths?u64(lengths[0])*16:std::min<u64>(desc.ByteWidth,65536);
+    r.offset=starts?u64(starts[i])*16:0;
+    r.length=lengths?u64(lengths[i])*16:std::min<u64>(desc.ByteWidth,65536);
     r.valid=desc.BindFlags==D3D11_BIND_CONSTANT_BUFFER && r.length && r.length<=65536 &&
         r.offset+r.length<=desc.ByteWidth && (!r.ranged || (starts && lengths &&
-        (starts[0]%16==0) && (lengths[0]%16==0)));
+        (starts[i]%16==0) && (lengths[i]%16==0)));
     if(!r.valid)++invalid_range;
+    };
+    bind(0,s->cb);bind(1,s->cb1);bind(4,s->cb4);
 }
 bool resolve(C *c,const ConstantBinding &binding,const Buffer &b,u32 stage,u64 mask,ts4hp::ObjectPose &pose){
     if(!binding.valid || !binding.lifetime || binding.lifetime!=b.lifetime ||
@@ -291,6 +324,36 @@ void draw(C *ctx,u32 count,u32 instances,u32 first,int base,u32 start){
     ++filtered;
     auto ib=buffers.get(s->ib),vb=buffers.get(s->vb),cb=buffers.get(s->cb.id);
     auto vs=stages.get(s->vs);
+#ifdef THP_HISTORY
+    if(worker && def && instances==1 && !base && !start && s->width && s->cb.valid && s->cb.ranged &&
+       s->cb.length==3072 && cb.kind==5 && cb.owner==reinterpret_cast<u64>(ctx) && cb.unmap &&
+       (cb.mode==D3D11_MAP_WRITE_NO_OVERWRITE || cb.mode==D3D11_MAP_WRITE_DISCARD) &&
+       s->bound[0] && s->bound[1] && s->bound[2]){
+        using namespace ts4hp::capture;
+        auto part=[&](unsigned i,u64 revision,u64 offset,u64 length){
+            Part p{};
+            if(!s->bound[i])return p;
+            D3D11_BUFFER_DESC desc{};
+            ID3D11Buffer_GetDesc(s->bound[i],&desc);
+            if(offset>=desc.ByteWidth || length>desc.ByteWidth-offset)return p;
+            return Part{reinterpret_cast<u64>(s->bound[i]),revision,UINT(offset),length?UINT(length):UINT(desc.ByteWidth-offset)};
+        };
+        Request r{};
+        r.batch=s->batch;r.ordinal=number;r.draw=seq++;
+        r.creation=s->cb.lifetime;r.revision=cb.generation;
+        r.mapped=cb.generation;r.unmapped=cb.unmap;r.bound=s->cb.serial;
+        r.first=UINT(s->cb.offset/16);r.count=UINT(s->cb.length/16);r.shader=vs.ref;r.mode=cb.mode;
+        r.index_count=count;r.index_width=s->width;r.morph_stride=s->morph_stride;r.cb=s->cb.id;
+        r.ib=part(1,ib.generation,s->io+u64(first)*s->width,u64(count)*s->width);
+        r.vb=part(2,vb.generation,s->vo,0);
+        if(s->morph_stride)r.morph=part(3,buffers.get(s->morph).generation,s->morph_offset,0);
+        if(s->cb1.valid)r.cb1=part(4,buffers.get(s->cb1.id).generation,s->cb1.offset,s->cb1.length);
+        if(s->cb4.valid)r.cb4=part(5,buffers.get(s->cb4.id).generation,s->cb4.offset,s->cb4.length);
+        replaying=true;
+        if(ts4hp::capture::record(ctx,r))++s->captured;
+        replaying=false;
+    }
+#endif
     auto &last=seen[((s->ib>>4)^count^(s->vb>>8)^(s->vs>>12)^s->cb.offset^(cb.kind<<4))%std::size(seen)];
     auto prev=last.load();
     if((prev && number-prev<5000000) || !last.compare_exchange_strong(prev,number))return;
@@ -301,15 +364,24 @@ void draw(C *ctx,u32 count,u32 instances,u32 first,int base,u32 start){
     if(decoded){
         world=sha(candidate.world.data(),64);skin=sha(candidate.skin.data(),2880);++accepted;
     }
+    const auto ia=layouts.get(s->layout);
+    const auto extra=buffers.get(s->morph);
+    report("THP_BIND ordinal=%llu layout=%llu elements=%s morph=%llu:%u+%u/%u:%u cb1=%llu+%llu:%d cb4=%llu+%llu:%d",
+        number,ia.serial,ia.text,extra.generation,s->morph_stride,s->morph_offset,extra.size,extra.kind,
+        s->cb1.offset,s->cb1.length,int(s->cb1.valid),s->cb4.offset,s->cb4.length,int(s->cb4.valid));
     report("THP_DRAW ordinal=%llu batch=%llu deferred=%d count=%u instances=%u first=%u base=%d start=%u vs=%u sha=%s ib=%llu:%u+%u/%u:%u index_sha=%s vb=%llu:%u+%u/%u:%u cb=%llu:%u:%u cb_owner=%llu ranged=%d offset=%llu bytes=%llu range_valid=%d source=%u..%u map_type=%u mask=%llx pose_candidate=%d world=%s skin=%s identity_unqualified=1",
         number,s->batch,int(def),count,instances,first,base,start,vs.ref,vs.hash.text,
         ib.generation,s->width,s->io,ib.size,ib.kind,ib.hash.text,vb.generation,s->stride,s->vo,vb.size,vb.kind,
         cb.generation,cb.size,cb.kind,s->cb.lifetime,int(s->cb.ranged),s->cb.offset,s->cb.length,int(s->cb.valid),
         cb.left,cb.right,cb.mode,vb.mask,int(decoded),world.text,skin.text);
 }
-thread_local bool replaying=false;
 bool observing(){return !replaying && phase.load()==1;}
+HRESULT STDMETHODCALLTYPE create_layout(D *d,const D3D11_INPUT_ELEMENT_DESC *e,UINT n,const void *bytes,SIZE_T length,ID3D11InputLayout **out);
 template<int Lane> struct Call {
+    static void STDMETHODCALLTYPE layout(C *c,ID3D11InputLayout *ia){
+        if(observing())if(auto *s=state(c))s->layout=reinterpret_cast<u64>(ia);
+        original.IASetInputLayout(c,ia);
+    }
     static inline ID3D11DeviceContextVtbl original{};
     static inline ID3D11DeviceContext1Vtbl extended{};
     static void STDMETHODCALLTYPE cb1(C1 *ctx,UINT first,UINT n,B *const *buf,const UINT *offsets,const UINT *lengths) {
@@ -349,13 +421,24 @@ template<int Lane> struct Call {
         original.DrawIndexedInstanced(ctx,n,instances,first,base,start);
     }
     static void STDMETHODCALLTYPE vb(C *ctx,UINT first,UINT n,B *const *v,const UINT *strides,const UINT *offsets) {
-        if(observing() && !first && n)if(auto *s=state(ctx)){
+        if(observing() && first<=1 && n)if(auto *s=state(ctx)){
+            if(n>1-first){
+                const auto i=1-first;
+                s->retain(3,v?v[i]:nullptr);
+                s->morph=v?reinterpret_cast<u64>(v[i]):0;
+                s->morph_stride=strides?strides[i]:0;
+                s->morph_offset=offsets?offsets[i]:0;
+            }
+            if(!first){
+            s->retain(2,v?v[0]:nullptr);
             s->vb=v?reinterpret_cast<u64>(v[0]):0;s->stride=strides?strides[0]:0;s->vo=offsets?offsets[0]:0;
+        }
         }
         original.IASetVertexBuffers(ctx,first,n,v,strides,offsets);
     }
     static void STDMETHODCALLTYPE ib(C *ctx,B *buf,DXGI_FORMAT format,UINT offset) {
         if(observing())if(auto *s=state(ctx)){
+            s->retain(1,buf);
             s->ib=reinterpret_cast<u64>(buf);s->io=offset;s->width=format==DXGI_FORMAT_R16_UINT?2:format==DXGI_FORMAT_R32_UINT?4:0;
         }
         original.IASetIndexBuffer(ctx,buf,format,offset);
@@ -379,7 +462,7 @@ template<int Lane> struct Call {
     }
     static void STDMETHODCALLTYPE clear(C *ctx) {
         if(observing())if(auto *s=state(ctx)){
-            s->vs=s->vb=s->ib=0;s->cb={};s->stride=0;
+            s->release();s->vs=s->vb=s->ib=s->layout=s->morph=0;s->cb=s->cb1=s->cb4={};s->stride=s->morph_stride=0;
         }
         original.ClearState(ctx);
     }
@@ -388,8 +471,12 @@ template<int Lane> struct Call {
         if(observing())if(auto *s=state(ctx)){
             if(SUCCEEDED(hr)&&list&&*list){
                 ++batches;
-                lists.put({reinterpret_cast<u64>(*list),s->batch,s->sampled,s->events});
+                lists.put({reinterpret_cast<u64>(*list),s->batch,s->sampled,s->events,s->captured});
             }
+#ifdef THP_HISTORY
+            if(s->captured)ts4hp::capture::seal(ctx,s->batch,SUCCEEDED(hr)&&list?*list:nullptr);
+#endif
+            s->captured=0;
             if(!restore || FAILED(hr))s->reset();
             else {s->batch=s->events=s->sampled=0;}
         }
@@ -401,6 +488,9 @@ template<int Lane> struct Call {
         const auto prior=replaying;
         replaying=true;
         original.ExecuteCommandList(ctx,list,restore);
+#ifdef THP_HISTORY
+        if(active && worker)ts4hp::capture::executed(ctx,list,batch.historical?batch.serial:0,batch.historical?seq++:0);
+#endif
         replaying=prior;
         if(active){
             if(batch.serial){
@@ -413,6 +503,23 @@ template<int Lane> struct Call {
     }
 };
 ID3D11DeviceVtbl methods{};
+HRESULT STDMETHODCALLTYPE create_layout(D *d,const D3D11_INPUT_ELEMENT_DESC *e,UINT n,const void *bytes,SIZE_T length,ID3D11InputLayout **out){
+    auto hr=methods.CreateInputLayout(d,e,n,bytes,length,out);
+    if(observing() && SUCCEEDED(hr) && out && *out && e && n<=32){
+        Layout desc{reinterpret_cast<u64>(*out),seq++,{}};
+        for(UINT i=0;i<n;++i){
+            auto &a=e[i];
+            auto k=std::strlen(desc.text);
+            auto size=sizeof(desc.text)-k;
+            int written=std::snprintf(desc.text+k,size,"%.16s%u:%u@%u+%u:%u:%u,",
+                a.SemanticName?a.SemanticName:"?",a.SemanticIndex,UINT(a.Format),a.InputSlot,
+                a.AlignedByteOffset,UINT(a.InputSlotClass),a.InstanceDataStepRate);
+            if(written<0||size_t(written)>=size){desc.text[0]=0;break;}
+        }
+        layouts.put(desc);
+    }
+    return hr;
+}
 HRESULT STDMETHODCALLTYPE buffer(D *d,const D3D11_BUFFER_DESC *desc,const D3D11_SUBRESOURCE_DATA *data,B **out) {
     auto hr=methods.CreateBuffer(d,desc,data,out);
     if(observing() && SUCCEEDED(hr) && desc && out && *out)remember(*out,*desc,data?data->pSysMem:nullptr,1);
@@ -422,7 +529,7 @@ HRESULT STDMETHODCALLTYPE vertex_shader(D *d,const void *bytes,SIZE_T n,ID3D11Cl
     auto hr=methods.CreateVertexShader(d,bytes,n,link,out);
     if(observing() && SUCCEEDED(hr) && out && *out && n<=65536) {
         auto hash=sha(bytes,n);
-        stages.put({reinterpret_cast<u64>(*out),ts4hp::stage_id(n,hash.text),hash});
+        stages.put({reinterpret_cast<u64>(*out),ts4hp::observed_stage(n,hash.text),hash});
     }
     return hr;
 }
@@ -461,7 +568,7 @@ struct Plan {
         using A=Call<L>;
 #define ADD(method,fn) if(!add(c->lpVtbl->method,A::fn,A::original.method,#method))return false
         ADD(DrawIndexed,indexed);ADD(DrawIndexedInstanced,instanced);
-        ADD(IASetVertexBuffers,vb);ADD(IASetIndexBuffer,ib);
+        ADD(IASetInputLayout,layout);ADD(IASetVertexBuffers,vb);ADD(IASetIndexBuffer,ib);
         ADD(VSSetShader,vs);ADD(VSSetConstantBuffers,cb);
         ADD(UpdateSubresource,update);ADD(Map,map);ADD(Unmap,unmap);ADD(ClearState,clear);
         ADD(CopyResource,copy);ADD(CopySubresourceRegion,region);
@@ -519,7 +626,8 @@ bool start(){
        feature<D3D_FEATURE_LEVEL_11_0||FAILED(ID3D11Device_CreateDeferredContext(probe.d,0,&probe.deferred_ctx)))return false;
     Plan p{};
     p.module=system;p.image=static_cast<unsigned char*>(image.ptr);
-    return p.add(probe.d->lpVtbl->CreateBuffer,buffer,methods.CreateBuffer,"CreateBuffer")&&
+    return p.add(probe.d->lpVtbl->CreateInputLayout,create_layout,methods.CreateInputLayout,"CreateInputLayout")&&
+        p.add(probe.d->lpVtbl->CreateBuffer,buffer,methods.CreateBuffer,"CreateBuffer")&&
         p.add(probe.d->lpVtbl->CreateVertexShader,vertex_shader,methods.CreateVertexShader,"CreateVertexShader")&&
         p.context<0>(probe.immediate)&&p.context<1>(probe.deferred_ctx)&&p.start();
 }

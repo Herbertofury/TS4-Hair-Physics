@@ -79,6 +79,11 @@ def extension(dll_path):
     return module
 
 
+def result_code(value):
+    # CPython 3.7 unboxes scalar native results to int in the game runtime.
+    return int(getattr(value, 'value', value))
+
+
 def start():
     global _handle, _status
     require(_handle is None and sys.platform == 'win32' and sys.version_info[:2] == (3, 7),
@@ -114,13 +119,19 @@ def start():
         _handle = Library()
         _status = Status(('thp_dx11_status_v1', _handle))
         launch = Start(('thp_dx11_start_v1', _handle))
-        require(launch(str(log)).value == 1, 'native start declined')
+        require(result_code(launch(str(log))) == 1, 'native start declined')
+        menu_accepted = False
         if '@MENU@' == 'enabled':
             menu = Status(('thp_menu_start_v1', _handle))
-            require(menu().value == 1, 'menu unavailable')
+            menu_accepted = result_code(menu()) == 1
+            require(menu_accepted, 'menu unavailable')
+        with log.with_suffix('.json').open('x') as stream:
+            json.dump(dict(native_status=result_code(_status()), menu_worker_started=menu_accepted,
+                           revision=REVISION, observation_only=True), stream)
     except Exception as error:
         with log.with_suffix('.json').open('x') as stream:
-            json.dump(dict(started=False, error=type(error).__name__, revision=REVISION), stream)
+            json.dump(dict(native_status=result_code(_status()) if _status else 0,
+                           error=type(error).__name__, revision=REVISION), stream)
         raise
 
 

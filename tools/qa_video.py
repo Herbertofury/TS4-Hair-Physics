@@ -9,11 +9,15 @@ from qa_apex_sdk import client
 from qa_isolated_profile import need, unlinked, pin, write_new
 
 
-def record(config, receipt, work, pid, created, seconds, label):
+def record(config, receipt, work, pid, created, seconds, label, stage_sha256=None):
     import re
     need(re.fullmatch(r'[a-z0-9-]{1,48}',label) and 1<=seconds<=120, 'Invalid capture request')
-    work=unlinked(work)
-    sdk=client(config,receipt,work,baseline=True,inspect_only=True)
+    work=unlinked(work,exists=False)
+    if stage_sha256:
+        from qa_sidecar import client as sidecar_client
+        sdk=sidecar_client(config,receipt,work,stage_sha256,baseline=True,inspect_only=True)
+    else:
+        sdk=client(config,receipt,work,baseline=True,inspect_only=True)
     import game_launch
     from game_background_window import Native
     def identify():
@@ -47,7 +51,7 @@ def record(config, receipt, work, pid, created, seconds, label):
     # Verify decode through the last frame. The capture rate is not game FPS.
     subprocess.run(['ffmpeg','-v','error','-xerror','-i',str(movie),'-f','null','-'],check=True)
     result=dict(before_after=identity,utc_start_ns=start,utc_end_ns=stop,
-                stream=stream,movie=pin(movie),capture_rate_is_game_fps=False)
+                stage_sha256=stage_sha256,stream=stream,movie=pin(movie),capture_rate_is_game_fps=False)
     write_new(proof,result)
     print(label,stream,result['movie']['sha256'])
 
@@ -58,6 +62,7 @@ if __name__=='__main__':
         p.add_argument('--'+key,type=Path,required=True)
     for key in ('pid','created','seconds'):
         p.add_argument('--'+key,type=int,required=True)
+    p.add_argument('--stage-sha256')
     p.add_argument('--label',required=True)
     record(**vars(p.parse_args()))
 

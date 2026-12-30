@@ -7,3 +7,18 @@ target_compile_definitions(menu_tests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LE
 target_compile_options(menu_tests PRIVATE /W4 /WX /permissive- /EHsc)
 target_link_libraries(menu_tests PRIVATE user32 gdi32 comctl32)
 add_test(NAME menu_tests COMMAND menu_tests)
+
+if(THP_RUST_STATIC)
+  add_executable(integrated_tests integrated_tests.cpp)
+  target_compile_features(integrated_tests PRIVATE cxx_std_17)
+  target_compile_definitions(integrated_tests PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+  target_compile_options(integrated_tests PRIVATE /W4 /WX /permissive- /EHsc)
+  set_target_properties(integrated_tests PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  target_link_libraries(integrated_tests PRIVATE "${THP_RUST_STATIC}" user32 gdi32 comctl32
+    advapi32 ntdll userenv ws2_32 dbghelp ole32 shell32 synchronization)
+  set(profile "${CMAKE_CURRENT_BINARY_DIR}/panel-fixture")
+  file(MAKE_DIRECTORY "${profile}")
+  add_test(NAME settings_write COMMAND integrated_tests "${profile}" write)
+  add_test(NAME settings_reload COMMAND integrated_tests "${profile}" verify)
+  set_tests_properties(settings_reload PROPERTIES DEPENDS settings_write)
+endif()

@@ -135,12 +135,48 @@ int main(){
     HRESULT result=S_FALSE;
     for(unsigned i=0;i<10000 && result==S_FALSE;++i)result=a->GetData(q.Get(),&counts,sizeof(counts),0);
     CHECK(result==S_OK && counts.IAPrimitives==4);
+#ifdef THP_HISTORY
+    // Detached test only. Give the history worker a service interval to
+    // prepare owned resources, then use a fresh real deferred command list.
+    ComPtr<ID3D11Buffer> ring;
+    dyn.ByteWidth=65536;
+    CHECK(SUCCEEDED(d->CreateBuffer(&dyn,nullptr,&ring)));
+    for(unsigned pass=0;pass<3;++pass){
+        b->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        b->IASetInputLayout(layout.Get());
+        UINT stride=36,offset=0;
+        b->IASetVertexBuffers(0,1,vb.GetAddressOf(),&stride,&offset);
+        b->IASetIndexBuffer(ib.Get(),DXGI_FORMAT_R16_UINT,0);
+        b->VSSetShader(vs.Get(),nullptr,0);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        CHECK(SUCCEEDED(b->Map(ring.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped)));
+        std::memset(mapped.pData,0,256);
+        b->Unmap(ring.Get(),0);
+        CHECK(SUCCEEDED(b->Map(ring.Get(),0,D3D11_MAP_WRITE_NO_OVERWRITE,0,&mapped)));
+        std::memset(static_cast<unsigned char*>(mapped.pData)+256,0x11,3072);
+        b->Unmap(ring.Get(),0);
+        b1->VSSetConstantBuffers1(0,1,ring.GetAddressOf(),&offset_vec,&len_vec);
+        b->DrawIndexed(3,0,0);
+        ComPtr<ID3D11CommandList> batch;
+        CHECK(SUCCEEDED(b->FinishCommandList(FALSE,&batch)));
+        a->ExecuteCommandList(batch.Get(),FALSE);
+        a->Flush();
+        Sleep(140);
+    }
+#endif
     CHECK(thp_dx11_stop_v1()==1 && thp_dx11_status_v1()==2);
     std::ifstream f(log);
     std::string text;
     for(std::string line;std::getline(f,line);){std::puts(line.c_str());text+=line;}
+#ifdef THP_HISTORY
+    CHECK(text.find("THP_HISTORY_READY")!=std::string::npos);
+    CHECK(text.find("THP_HISTORY ordinal=")!=std::string::npos);
+    CHECK(text.find("cb_sha=496d96796059ec6e4bd9860e286812bcd11e1cffc23b8eeb4cc0b6b60b612aaa")!=std::string::npos);
+    CHECK(text.find("THP_HISTORY_STATUS queued=1 executed=1 collected=1")!=std::string::npos);
+#else
     CHECK(text.find("indexed=3 deferred=1 filtered=3 finish=1 executed=1 updates=2 maps=1")!=std::string::npos);
     CHECK(text.find("whole=2 ranged=1 invalid_range=0 updates1=1 unmapped=1 map_types=0,0,0,1,0")!=std::string::npos);
+#endif
     CHECK(text.find("ranged=1 offset=256 bytes=3072 range_valid=1 source=0..3328")!=std::string::npos);
     CHECK(text.find("map_type=4 mask=1 pose_candidate=0")!=std::string::npos);
     CHECK(text.find("THP_EXECUTED")!=std::string::npos);

@@ -1,4 +1,4 @@
-//! Standalone CPU evaluation of the packed VS924 / VS978 vertex contract.
+//! Standalone CPU evaluation of qualified packed DX11 vertex contracts.
 //! The adapter owns the captured stage digest, resolved assets, exact range,
 //! vertex correspondence and pose lifetime. No asset or D3D state is written.
 //! See External CAS ORIGINAL_VERTEX_CONTRACTS_20261112 and the WARP fixture.
@@ -11,6 +11,38 @@ pub const VS924: [u8; 32] = [
 pub const VS978: [u8; 32] = [
     0xb7, 0x1b, 0x3f, 0xb7, 0x6a, 0xdc, 0xae, 0x37, 0x06, 0x67, 0xf7, 0x3c, 0x68, 0x86, 0xcc, 0x5d,
     0xc4, 0x3b, 0x4a, 0x0b, 0x90, 0x22, 0xe8, 0x7d, 0x5d, 0xd3, 0xbf, 0x09, 0xc5, 0x18, 0xc8, 0xc4,
+];
+pub const VS658: [u8; 32] = [
+    0x3b, 0xbd, 0xc6, 0xf3, 0x79, 0x7e, 0x62, 0x14, 0x4f, 0xea, 0xf4, 0xc6, 0x3a, 0x70, 0x14, 0xa1,
+    0x21, 0xf6, 0x02, 0x16, 0xff, 0x05, 0x43, 0x90, 0xfe, 0x97, 0x82, 0x78, 0x47, 0x1e, 0x33, 0x72,
+];
+pub const VS900: [u8; 32] = [
+    0x0a, 0x7c, 0x2e, 0x45, 0xfe, 0xf7, 0x61, 0x53, 0xb1, 0x03, 0x9d, 0x72, 0x19, 0xc2, 0x34, 0x34,
+    0x7f, 0x4e, 0x56, 0x9c, 0x6e, 0xa0, 0xb1, 0x4d, 0x1a, 0x68, 0x94, 0x74, 0x05, 0xbc, 0x79, 0x58,
+];
+pub const VS902: [u8; 32] = [
+    0x54, 0x33, 0x68, 0x17, 0x2f, 0xb1, 0x15, 0x24, 0x5e, 0x7c, 0xa0, 0x52, 0xab, 0xfc, 0xd5, 0x80,
+    0xdf, 0x3e, 0x9d, 0xbf, 0x82, 0x6b, 0x0f, 0x35, 0x6f, 0x63, 0xae, 0x2b, 0x6f, 0x03, 0xb8, 0x59,
+];
+pub const VS931: [u8; 32] = [
+    0x73, 0x0a, 0xa2, 0xd7, 0xb0, 0xae, 0x6c, 0xe5, 0xe3, 0xf3, 0x5c, 0x41, 0x2f, 0x79, 0xb2, 0x16,
+    0x60, 0x6f, 0xd0, 0x02, 0x41, 0x12, 0xa3, 0xbb, 0xf5, 0x21, 0x58, 0x4f, 0xe0, 0x80, 0x25, 0xd4,
+];
+pub const VS933: [u8; 32] = [
+    0x7e, 0xf6, 0xc6, 0x7e, 0xa4, 0x90, 0xd5, 0x79, 0x3c, 0xe9, 0x5d, 0x66, 0x1c, 0xd3, 0x3c, 0x59,
+    0xdd, 0xf8, 0x67, 0x15, 0xda, 0x9c, 0x35, 0x0f, 0x2e, 0x34, 0xdf, 0x93, 0x79, 0x6f, 0x7a, 0xfe,
+];
+pub const VS967: [u8; 32] = [
+    0x64, 0x53, 0xfa, 0x3d, 0x3c, 0xa1, 0xe7, 0x38, 0xef, 0xa6, 0xb0, 0x90, 0x52, 0xe1, 0x10, 0xea,
+    0x6b, 0xf4, 0x6d, 0xba, 0xb5, 0xda, 0x5c, 0x2e, 0xb2, 0xb7, 0xb4, 0x12, 0x61, 0x60, 0x74, 0x64,
+];
+pub const VS992: [u8; 32] = [
+    0x06, 0xa5, 0x08, 0x31, 0x41, 0x74, 0xad, 0x60, 0x51, 0x88, 0x9e, 0x31, 0x50, 0x17, 0x2d, 0xf2,
+    0x50, 0xc2, 0xb8, 0x74, 0xd2, 0x57, 0xbb, 0xa0, 0xfe, 0x07, 0x37, 0xd7, 0x99, 0x2e, 0x85, 0xe0,
+];
+pub const VS5634: [u8; 32] = [
+    0xbf, 0xaa, 0x09, 0x2d, 0x8a, 0x38, 0x32, 0x0e, 0xb6, 0xd2, 0x33, 0x76, 0x52, 0x41, 0xdb, 0xa6,
+    0xc9, 0x8e, 0xac, 0x9f, 0x7a, 0x9a, 0x2b, 0x97, 0xa6, 0x6a, 0x60, 0xf9, 0x77, 0x4e, 0xe8, 0x75,
 ];
 pub const STRIDE: usize = 36;
 pub const JOINTS: usize = 60;
@@ -56,6 +88,47 @@ pub const LAYOUT: [Element<'static>; 8] = [
     element("TANGENT", 0, 28, 32),
 ];
 
+const MORPH_POSITION: Element<'static> = Element {
+    slot: 1,
+    ..element("POSITION", 1, 13, 0)
+};
+const MORPH_NORMAL: Element<'static> = Element {
+    slot: 1,
+    ..element("NORMAL", 1, 28, 8)
+};
+pub const MORPH_LAYOUT: [Element<'static>; 9] = [
+    LAYOUT[0],
+    LAYOUT[1],
+    LAYOUT[2],
+    LAYOUT[3],
+    LAYOUT[4],
+    LAYOUT[5],
+    LAYOUT[6],
+    MORPH_POSITION,
+    MORPH_NORMAL,
+];
+pub const MORPH_TANGENT_LAYOUT: [Element<'static>; 10] = [
+    LAYOUT[0],
+    LAYOUT[1],
+    LAYOUT[2],
+    LAYOUT[3],
+    LAYOUT[4],
+    LAYOUT[5],
+    LAYOUT[6],
+    LAYOUT[7],
+    MORPH_POSITION,
+    MORPH_NORMAL,
+];
+
+#[derive(Clone, Copy)]
+pub struct Morph<'a> {
+    /// Exact bound slot 1 range in submitted order, after the IA byte offset.
+    pub vertices: &'a [u8],
+    pub stride: u32,
+    /// Shadow constants (preparation 7). Slice starts at the bound range.
+    pub cb4: &'a [u8],
+}
+
 #[derive(Clone, Copy)]
 pub struct Input<'a> {
     pub shader_sha256: [u8; 32],
@@ -89,7 +162,9 @@ pub enum Error {
 #[derive(Debug)]
 pub struct Pose<'a> {
     pub positions: &'a [Vec3],
+    /// Empty for shadow-only passes. Never reuse basis data from a prior draw.
     pub normals: &'a [Vec3],
+    /// Empty for stages that do not emit TEXCOORD7.
     pub tangents: &'a [Vec3],
     pub used_palette: u64,
     pub shader: u16,
@@ -160,15 +235,42 @@ fn unpack(bytes: &[u8], offset: usize) -> Vec3 {
     ) / 255.
 }
 
-fn validate(input: &Input<'_>, count: usize) -> Result<u16, Error> {
-    let shader = match (input.shader_sha256, input.shader_bytes) {
-        (VS924, 3268) => 924,
-        (VS978, 3256) => 978,
+fn validate(input: &Input<'_>, morph: Option<Morph<'_>>, count: usize) -> Result<u16, Error> {
+    let (shader, cb0_len) = match (input.shader_sha256, input.shader_bytes, morph.is_some()) {
+        (VS924, 3268, false) => (924, 3024),
+        (VS978, 3256, false) => (978, 3024),
+        (VS900, 1724, true) => (900, 2944),
+        (VS931, 1756, true) => (931, 2944),
+        (VS902, 3140, true) => (902, 3008),
+        (VS933, 3648, true) => (933, 3024),
+        (VS967, 3624, true) => (967, 3024),
+        (VS992, 4024, true) => (992, 3040),
+        // VS658 has a scaled clip transform and no world transform. VS5634
+        // is the CAS story silhouette. Neither authorizes visible posed hair.
         _ => return Err(Error::Stage),
     };
+    let layout: &[Element<'_>] = if let Some(extra) = morph {
+        if !matches!(extra.stride, 12 | 16)
+            || extra.vertices.len() != count * extra.stride as usize
+            || !matches!(extra.cb4.len(), 208 | 256)
+        {
+            return Err(Error::Extent);
+        }
+        let consumed = if matches!(shader, 900 | 931) { 12 } else { 11 };
+        if !(8..consumed).all(|i| row(extra.cb4, 16 * i).into_iter().all(f32::is_finite)) {
+            return Err(Error::Constants);
+        }
+        if matches!(shader, 931 | 933 | 992) || input.layout.len() == 10 {
+            &MORPH_TANGENT_LAYOUT
+        } else {
+            &MORPH_LAYOUT
+        }
+    } else {
+        &LAYOUT
+    };
     if input.stride != STRIDE as u32
-        || input.layout.len() != LAYOUT.len()
-        || !input.layout.iter().zip(LAYOUT).all(|(&actual, expected)| {
+        || input.layout.len() != layout.len()
+        || !input.layout.iter().zip(layout).all(|(&actual, &expected)| {
             actual.semantic.eq_ignore_ascii_case(expected.semantic)
                 && Element {
                     semantic: expected.semantic,
@@ -178,21 +280,24 @@ fn validate(input: &Input<'_>, count: usize) -> Result<u16, Error> {
     {
         return Err(Error::Layout);
     }
+    // D3D11.1 ranges can be padded to 256 bytes. Never inspect padding or
+    // silently use the start of an unsliced ring buffer.
     if input.vertex_count != count
         || input.vertices.len() != count * STRIDE
         || input.source_skin.len() != count
-        || input.cb0.len() != 3024
-        || input.cb1.len() != 16
+        || !(input.cb0.len() == cb0_len || (morph.is_some() && input.cb0.len() == 3072))
+        || !(input.cb1.len() == 16 || (morph.is_some() && input.cb1.len() == 256))
     {
         return Err(Error::Extent);
     }
     if input.palette.is_empty() || input.palette.len() > 256 {
         return Err(Error::Palette);
     }
+    let head_rows = if matches!(shader, 900 | 931) { 4 } else { 8 };
     if row(input.cb1, 0) != [32767., 1., 1., 32767.]
         || row(input.cb0, 48) != [0., 0., 0., 1.]
-        || !(0..8)
-            .chain([188])
+        || !(0..head_rows)
+            .chain(head_rows + 180..cb0_len / 16)
             .all(|i| row(input.cb0, 16 * i).into_iter().all(f32::is_finite))
     {
         return Err(Error::Constants);
@@ -215,7 +320,20 @@ impl Scratch {
     }
 
     pub fn decode(&mut self, input: Input<'_>) -> Result<Pose<'_>, Error> {
-        let shader = validate(&input, self.positions.len())?;
+        self.evaluate(input, None)
+    }
+
+    /// Evaluate only the exact two-stream ABI. An observed stage by itself
+    /// supplies no evidence of resource ownership or current pose lifetime.
+    pub fn decode_morph(&mut self, input: Input<'_>, morph: Morph<'_>) -> Result<Pose<'_>, Error> {
+        self.evaluate(input, Some(morph))
+    }
+
+    fn evaluate(&mut self, input: Input<'_>, morph: Option<Morph<'_>>) -> Result<Pose<'_>, Error> {
+        let shader = validate(&input, morph, self.positions.len())?;
+        let has_normal = !matches!(shader, 900 | 931);
+        let has_tangent = matches!(shader, 924 | 933 | 978 | 992);
+        let palette_offset = if has_normal { 128 } else { 64 };
         let world = transform(input.cb0, 0);
         if !valid_rows(&world) {
             return Err(Error::Constants);
@@ -247,7 +365,7 @@ impl Scratch {
                 // Both stages load all four rows before weighting. A NaN in a
                 // zero-weight slot would still contaminate the shader result.
                 if referenced & bit == 0 {
-                    let m = transform(input.cb0, 128 + 48 * joint);
+                    let m = transform(input.cb0, palette_offset + 48 * joint);
                     if !m.iter().flatten().all(|x| x.is_finite()) {
                         return Err(Error::Constants);
                     }
@@ -284,15 +402,30 @@ impl Scratch {
             if !valid_rows(&blended) {
                 return Err(Error::Basis);
             }
-            let local = apply(&blended, position(packed), true);
+            let secondary = morph.map(|stream| {
+                &stream.vertices[v * stream.stride as usize..][..stream.stride as usize]
+            });
+            let bind_point = position(packed) + secondary.map_or(Vec3::ZERO, position);
+            let local = apply(&blended, bind_point, true);
             let point = apply(&world, local, true);
             if !point.finite() {
                 return Err(Error::Position);
             }
-            let normal = unpack(packed, 8) - Vec3::new(0.5, 0.5, 0.5);
+            self.positions[v] = point;
+            if !has_normal {
+                continue;
+            }
+            let normal = if let Some(extra) = secondary {
+                unpack(packed, 8) + unpack(extra, 8) - Vec3::new(1., 1., 1.)
+            } else {
+                unpack(packed, 8) - Vec3::new(0.5, 0.5, 0.5)
+            };
+            if normal.dot(normal) <= 1e-12 {
+                return Err(Error::Basis);
+            }
             let tangent = unpack(packed, 32) * (255. / 127.)
                 - Vec3::new(128. / 127., 128. / 127., 128. / 127.);
-            if !consistent_basis(normal, tangent) {
+            if has_tangent && !consistent_basis(normal, tangent) {
                 return Err(Error::Basis);
             }
             let unit = normal / normal.dot(normal).sqrt();
@@ -303,18 +436,23 @@ impl Scratch {
                 vector.dot(unit) / vector.dot(vector).sqrt()
             };
             let n = apply(&world, Vec3::new(axis(0), axis(1), axis(2)), false);
+            if !n.finite() || n.dot(n) <= 1e-12 {
+                return Err(Error::Basis);
+            }
+            self.normals[v] = n;
+            if !has_tangent {
+                continue;
+            }
             let t = apply(&world, apply(&blended, tangent, false), false);
             if !consistent_basis(n, t) {
                 return Err(Error::Basis);
             }
-            self.positions[v] = point;
-            self.normals[v] = n;
             self.tangents[v] = t;
         }
         Ok(Pose {
             positions: &self.positions,
-            normals: &self.normals,
-            tangents: &self.tangents,
+            normals: if has_normal { &self.normals } else { &[] },
+            tangents: if has_tangent { &self.tangents } else { &[] },
             used_palette,
             shader,
         })
@@ -490,6 +628,175 @@ mod tests {
                 Vec3::new(-1.0790182, -0.11560895, 2.509804),
             );
         }
+    }
+
+    #[test]
+    fn two_stream_warp_with_moving_morph_and_distinct_shadow_palette() {
+        // Direct D3D11 WARP capture using installed stage bytecodes.
+        // VB1 contributes (1/8,-1/4,1/16) and a non-neutral normal.
+        // cb4's shadow projection translates world points by (2,-1,0).
+        let mut scratch = Scratch::new(4).unwrap();
+        let mut extra = [0u8; 48];
+        for v in extra.chunks_exact_mut(12) {
+            v.copy_from_slice(&[0, 4, 0, 248, 0, 2, 0, 0, 155, 100, 128, 0]);
+        }
+        let mut cb4 = [0; 208];
+        for i in 0..4 {
+            put(&mut cb4, 32 + 5 * i, 1.);
+        }
+        put(&mut cb4, 35, 2.);
+        put(&mut cb4, 39, -1.);
+        let morph = Morph {
+            vertices: &extra,
+            stride: 12,
+            cb4: &cb4,
+        };
+        for (shader_sha256, shader_bytes, id, cb_size) in [
+            (VS992, 4024, 992, 3040),
+            (VS900, 1724, 900, 2944),
+            (VS931, 1756, 931, 2944),
+            (VS902, 3140, 902, 3008),
+            (VS933, 3648, 933, 3024),
+            (VS967, 3624, 967, 3024),
+        ] {
+            let shadow = matches!(id, 900 | 931);
+            let layout: &[Element<'_>] = if matches!(id, 931 | 933 | 992) {
+                &MORPH_TANGENT_LAYOUT
+            } else {
+                &MORPH_LAYOUT
+            };
+            let mut f = Fixture::new();
+            for scaled in [false, true] {
+                if scaled {
+                    f.scaled();
+                }
+                let mut cb0 = [0u8; 3072];
+                cb0[..3024].copy_from_slice(&f.cb0);
+                if shadow {
+                    cb0.copy_within(128..3008, 64);
+                }
+                let input = Input {
+                    shader_sha256,
+                    shader_bytes,
+                    layout,
+                    cb0: &cb0[..if scaled { 3072 } else { cb_size }],
+                    ..f.input()
+                };
+                assert_eq!(scratch.decode(input).unwrap_err(), Error::Stage);
+                let pose = scratch.decode_morph(input, morph).unwrap();
+                assert_eq!(pose.shader, id);
+                let world = if scaled {
+                    Vec3::new(4.25, 2.375, 4.25)
+                } else {
+                    Vec3::new(-0.25, -0.75, 0.0625)
+                };
+                close(pose.positions[0], world);
+                let projection = apply(&transform(&cb4, 128), pose.positions[0], true);
+                close(
+                    projection,
+                    if scaled {
+                        Vec3::new(6.25, 1.375, 4.25)
+                    } else {
+                        Vec3::new(1.75, -1.75, 0.0625)
+                    },
+                );
+                if shadow {
+                    assert!(pose.normals.is_empty());
+                } else {
+                    close(
+                        pose.normals[0],
+                        if scaled {
+                            Vec3::new(0.2018243, 0.2092994, 0.9567971)
+                        } else {
+                            Vec3::new(0.2092994, -0.2018243, 0.9567971)
+                        },
+                    );
+                }
+                if matches!(id, 933 | 992) {
+                    close(
+                        pose.tangents[0],
+                        if scaled {
+                            Vec3::new(-0.0000004, 2., 0.0000005)
+                        } else {
+                            Vec3::new(1., 0.0000001, 0.0000001)
+                        },
+                    );
+                } else {
+                    assert!(pose.tangents.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_stream_controls_reject_silhouette_wrong_slot_and_incomplete_buffers() {
+        let f = Fixture::new();
+        let mut scratch = Scratch::new(4).unwrap();
+        let extra = [0u8; 48];
+        let morph = Morph {
+            vertices: &extra,
+            stride: 12,
+            cb4: &[0; 208],
+        };
+        let input = Input {
+            shader_sha256: VS967,
+            shader_bytes: 3624,
+            layout: &MORPH_LAYOUT,
+            ..f.input()
+        };
+        for (shader_sha256, shader_bytes) in [(VS5634, 3096), (VS658, 2084), (VS924, 3268)] {
+            assert_eq!(
+                scratch
+                    .decode_morph(
+                        Input {
+                            shader_sha256,
+                            shader_bytes,
+                            ..input
+                        },
+                        morph
+                    )
+                    .unwrap_err(),
+                Error::Stage
+            );
+        }
+        let mut wrong = MORPH_LAYOUT;
+        wrong[7].slot = 0;
+        assert_eq!(
+            scratch
+                .decode_morph(
+                    Input {
+                        layout: &wrong,
+                        ..input
+                    },
+                    morph
+                )
+                .unwrap_err(),
+            Error::Layout
+        );
+        for bad in [
+            Morph {
+                vertices: &extra[..47],
+                ..morph
+            },
+            Morph {
+                stride: 11,
+                ..morph
+            },
+            Morph {
+                cb4: &[0; 207],
+                ..morph
+            },
+        ] {
+            assert_eq!(scratch.decode_morph(input, bad).unwrap_err(), Error::Extent);
+        }
+        let mut bad = [0; 208];
+        put(&mut bad, 32, f32::INFINITY);
+        assert_eq!(
+            scratch
+                .decode_morph(input, Morph { cb4: &bad, ..morph })
+                .unwrap_err(),
+            Error::Constants
+        );
     }
 
     #[test]

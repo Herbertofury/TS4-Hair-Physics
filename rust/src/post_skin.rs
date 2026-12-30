@@ -148,6 +148,63 @@ impl Scratch {
         })
     }
 }
+/// A complete per-pose list of qualified submissions supplied by the host.
+/// Each draw needs its own live pipeline, recording lane and stream ticket.
+/// Different cameras may use distinct projection constants. Neither the
+/// world-space positions nor the shading basis may change between passes.
+#[derive(Clone, Copy)]
+pub struct Pass {
+    pub draw: DrawIdentity,
+    pub proof: NativeBindingProof,
+}
+
+impl<'a> Packet<'a> {
+    /// Called before any submission. No simulation steps, geometry copies or
+    /// heap work per pass. The adapter must also reserve every native stream.
+    /// Missing or duplicated draws invalidate the entire list.
+    pub fn passes<'p>(
+        &'p self,
+        required: &'p [DrawIdentity],
+        observed: &'p [Pass],
+    ) -> Result<impl Iterator<Item = Packet<'a>> + 'p, Error> {
+        if required.is_empty()
+            || required.len() != observed.len()
+            || !required.contains(&self.identity)
+        {
+            return Err(Error::Uncertified);
+        }
+        for (i, &d) in required.iter().enumerate() {
+            let expected = DrawIdentity {
+                context_generation: d.context_generation,
+                pipeline: d.pipeline,
+                pass_generation: d.pass_generation,
+                ..self.identity
+            };
+            if d != expected
+                || !d.valid()
+                || required[..i]
+                    .iter()
+                    .any(|p| p.pass_generation == d.pass_generation)
+            {
+                return Err(Error::Stale);
+            }
+            let actual = observed
+                .iter()
+                .find(|p| p.draw == d)
+                .ok_or(Error::Uncertified)?;
+            if !actual.proof.verified() {
+                return Err(Error::Uncertified);
+            }
+        }
+        Ok(observed.iter().map(move |p| Packet {
+            identity: p.draw,
+            certificate: self.certificate,
+            frame: Arc::clone(&self.frame),
+            changes: self.changes,
+        }))
+    }
+}
+
 pub type Upload = unsafe extern "C" fn(*mut c_void, u64, *const f32, usize) -> u64;
 pub type Submit = unsafe extern "C" fn(*mut c_void, u64, u64, u32, u32, u32, i32, u32) -> u32;
 struct Ticket<'a> {
@@ -328,6 +385,33 @@ mod tests {
             assert!((normal.length() - 1.).abs() < 1e-5 && (tangent.length() - 1.).abs() < 1e-5);
             assert!(normal.dot(tangent).abs() < 1e-5);
         }
+        let depth = DrawIdentity {
+            pass_generation: 42,
+            context_generation: 12,
+            pipeline: ResourceIdentity {
+                handle: 333,
+                ..d.pipeline
+            },
+            ..d
+        };
+        let required = [d, depth];
+        let actual = [Pass { draw: depth, proof }, Pass { draw: d, proof }];
+        assert!(packet.passes(&required, &actual[..1]).is_err());
+        assert!(packet.passes(&[d, d], &actual).is_err());
+        let mut bad = actual;
+        bad[0].proof.all_required_passes = false;
+        assert!(packet.passes(&required, &bad).is_err());
+        bad = actual;
+        bad[0].draw.hair.sim += 1;
+        assert!(packet.passes(&[d, bad[0].draw], &bad).is_err());
+        bad = actual;
+        bad[0].draw.original_index.generation += 1;
+        assert!(packet.passes(&[d, bad[0].draw], &bad).is_err());
+        let passes: Vec<_> = packet.passes(&required, &actual).unwrap().collect();
+        assert_eq!(passes.len(), 2);
+        assert_eq!(passes[0].identity, depth);
+        assert!(std::ptr::eq(passes[0].changes(), passes[1].changes()));
+        assert!(Arc::ptr_eq(&passes[0].frame, &passes[1].frame));
         let mut tx = DrawTransaction::default();
         let mut calls = Calls::default();
         let h = std::ptr::from_mut(&mut calls).cast();
