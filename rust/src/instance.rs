@@ -767,7 +767,7 @@ mod tests {
     fn certified_guides_reach_owned_mailbox_with_exact_pins_and_rollback() {
         let f = Fixture::new();
         let mut instance = f.instance();
-        let mailbox = FrameMailbox::new();
+        let mailbox = FrameMailbox::new(f.draw.hair);
         let mut input = f.input();
         assert_eq!(instance.publish_worker(&mailbox), PublishResult::Invalid);
         input.max_displacement = 0.;
@@ -800,7 +800,7 @@ mod tests {
     fn held_readers_cannot_be_overwritten_and_pool_recovers_without_allocating() {
         let f = Fixture::new();
         let mut instance = f.instance();
-        let mailbox = FrameMailbox::new();
+        let mailbox = FrameMailbox::new(f.draw.hair);
         let remote = Vec3::new(3., 0., 0.);
         let caps = [Capsule {
             previous_a: remote,

@@ -411,8 +411,8 @@ mod tests {
         ));
         a.step(input).unwrap();
         b.step(input).unwrap();
-        let valid = FrameMailbox::new();
-        let wrong = FrameMailbox::new();
+        let valid = FrameMailbox::new(d.hair);
+        let wrong = FrameMailbox::new(d.hair);
         a.publish_worker(&valid);
         b.publish_worker(&wrong);
         let mut stale = d;

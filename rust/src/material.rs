@@ -396,7 +396,9 @@ impl WetnessState {
                 WetEventResult::Applied
             }
             WetEventKind::Dry => {
-                if self.active_contact_count() != 0 {
+                // Verified shelter keeps the rain contact identity for later
+                // re-exposure, but is not wetting the hair. Immersion still wins.
+                if self.contacts.iter().flatten().any(|c| c.source != WetSource::Rain || !self.weather_drying) {
                     WetEventResult::DryBlockedByContact
                 } else {
                     self.auto_wetness = 0.0;
@@ -674,6 +676,29 @@ mod tests {
         assert!(a.advance_weather(id(1),7,1.,Rain).is_err());
         assert!(a.advance_weather(id(1),8,f64::NAN,Rain).is_err());
         assert_eq!(a.effective_wetness(),0.75);
+    }
+
+    #[test]
+    fn dry_action_respects_verified_shelter_but_not_immersion() {
+        let mut a=state(1);
+        let dry=|seq| event(1,seq,WetSource::DryAction,99,WetEventKind::Dry);
+        a.observe(event(1,1,WetSource::Rain,1,WetEventKind::ContactBegin));
+        a.advance_weather(id(1),2,4.,WeatherExposure::HeavyRain).unwrap();
+        assert_eq!(a.observe(dry(3)),WetEventResult::DryBlockedByContact);
+        a.advance_weather(id(1),4,0.,WeatherExposure::Sheltered).unwrap();
+        assert_eq!(a.observe(dry(5)),WetEventResult::Applied);
+        assert_eq!(a.effective_wetness(),0.);
+        assert_eq!(a.active_contact_count(),1);
+        a.observe(event(1,6,WetSource::Pool,2,WetEventKind::ContactBegin));
+        a.advance_weather(id(1),7,1.,WeatherExposure::Sheltered).unwrap();
+        assert_eq!(a.observe(dry(8)),WetEventResult::DryBlockedByContact);
+        assert_eq!(a.effective_wetness(),0.5);
+        a.observe(event(1,9,WetSource::Pool,2,WetEventKind::ContactEnd));
+        a.advance_weather(id(1),10,0.,WeatherExposure::Sheltered).unwrap();
+        assert_eq!(a.observe(dry(11)),WetEventResult::Applied);
+        assert_eq!(a.effective_wetness(),0.);
+        a.advance_weather(id(1),12,1.,WeatherExposure::HeavyRain).unwrap();
+        assert_eq!(a.effective_wetness(),0.125);
     }
 
     fn state(actor: u64) -> WetnessState {

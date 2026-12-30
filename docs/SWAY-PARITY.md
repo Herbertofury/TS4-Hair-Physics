@@ -80,3 +80,7 @@ This supersedes the implementation-only statuses above. All **native** columns r
 | F03 / F05 | Coherent bounded alpha-card deformation, preserved root/width/topology, conservative crossing ambiguity fallback; native normals, tangents, ordering and shader pass qualification remain open. |
 
 P01–P09 native acceptance and R01–R04 recovery requirements remain unchanged. No source code, game assets or compiled creator add-ons were transferred into this repository.
+
+## Subsequent native qualification and regression review
+
+See [December 30 review](SWAY-REVIEW-20261230.md) for newer verified direct DX11 diagnostic/mesh evidence, portable regression fixes and the exact still-open native ownership dependency. All native acceptance gates stay open.

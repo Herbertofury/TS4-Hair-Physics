@@ -36,7 +36,7 @@ unsafe extern "C" fn issue(
         let proof = input.proof;
         let tick = input.tick;
         actor.step(input).unwrap();
-        let mailbox = FrameMailbox::new();
+        let mailbox = FrameMailbox::new(draw.hair);
         actor.publish_worker(&mailbox);
         let mut scratch = Scratch::new(4).unwrap();
         let packet = scratch
