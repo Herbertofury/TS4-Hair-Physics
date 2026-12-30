@@ -24,6 +24,9 @@ The primary implementation is now a dependency-free Rust core (solver, geometry 
 - [Validation and release gates](docs/QA.md)
 - [Actual original portable core tests](docs/PORTABLE-CORE-EVIDENCE.md)
 - [Rust comparison, Blood decision and hitch-free runtime plan](docs/PERFORMANCE-RESEARCH.md)
+- [Sway Hair known-issue and feature parity ledger](docs/SWAY-PARITY.md)
+- [New portable regression evidence](docs/SWAY-PROTOTYPE-EVIDENCE.md)
+- [Official distribution inspection receipt](docs/SWAY-BASELINE-RECEIPT.md)
 - [Agent execution rules](AGENTS.md)
 
 ## Build the portable prototype

@@ -94,6 +94,7 @@ pub struct Guide {
     // Private preallocated transactional work buffers, allocated at initialize.
     candidate: Vec<Vec3>,
     candidate_previous: Vec<Vec3>,
+    projection_before: Vec<Vec3>,
     stretch_multiplier: Vec<f32>,
     bend_multiplier: Vec<f32>,
     previous_dt: f32,
@@ -122,7 +123,7 @@ fn rest_ok(points: &[Vec3]) -> bool {
 fn storage_ok(g: &Guide) -> bool {
     let n=g.rest.len();
     (2..=MAX_NODES).contains(&n) && g.stretch_targets.len()==n-1 && g.bend_targets.len()==n-2 && g.position.len()==n && g.previous.len()==n &&
-        g.candidate.len()==n && g.candidate_previous.len()==n &&
+        g.candidate.len()==n && g.candidate_previous.len()==n && g.projection_before.len()==n &&
         g.stretch_multiplier.len()==n-1 && g.bend_multiplier.len()==n-2
 }
 fn config_ok(c: &Config) -> bool {
@@ -144,6 +145,7 @@ pub fn initialize(guide: &mut Guide, points: Vec<Vec3>) -> bool {
         stretch_targets, bend_targets,
         position: points.clone(), previous: points.clone(), rest: points,
         candidate: vec![Vec3::ZERO; n], candidate_previous: vec![Vec3::ZERO; n],
+        projection_before: vec![Vec3::ZERO; n],
         stretch_multiplier: vec![0.0; n-1], bend_multiplier: vec![0.0; n-2],
         previous_dt: 0.0,
     };
@@ -257,6 +259,20 @@ fn collide(x: &mut [Vec3], old: &[Vec3], spheres: &[Sphere]) -> bool {
 pub fn step(guide: &mut Guide, root: Vec3, inertial_accel: Vec3,
     spheres: &[Sphere], cfg: &Config) -> bool
 {
+    step_impl::<fn(&[Vec3],&mut[Vec3])->bool>(guide,root,inertial_accel,spheres,cfg,None)
+}
+
+/// Optional certified projection happens inside the solver transaction before
+/// visible state is swapped. Use only for separately qualified collision data.
+/// The callback must preserve root and return false on uncertainty.
+/// A failed projection leaves the prior state intact; the adapter renders native
+/// hair rather than accepting an intersecting candidate. No warm allocations.
+pub fn step_with_projection<F>(guide:&mut Guide, root:Vec3, inertial_accel:Vec3,
+    spheres:&[Sphere],cfg:&Config,project:F)->bool where F:FnOnce(&[Vec3],&mut[Vec3])->bool {
+    step_impl(guide,root,inertial_accel,spheres,cfg,Some(project))
+}
+fn step_impl<F>(guide:&mut Guide,root:Vec3,inertial_accel:Vec3,
+    spheres:&[Sphere],cfg:&Config,project:Option<F>)->bool where F:FnOnce(&[Vec3],&mut[Vec3])->bool {
     if !bounded(root) || !bounded(inertial_accel) ||
         !storage_ok(guide) || !config_ok(cfg) ||
         !guide.previous_dt.is_finite() || !(0.0..=MAX_DT).contains(&guide.previous_dt)
@@ -315,6 +331,18 @@ pub fn step(guide: &mut Guide, root: Vec3, inertial_accel: Vec3,
         }
         if !prev.iter().all(|&p| bounded(p)) {return false;}
         prior=h;
+    }
+    if let Some(project)=project {
+        guide.projection_before.copy_from_slice(x);
+        if !project(&guide.position,x) || x[0]!=root || !x.iter().all(|&p|bounded(p)) {return false;}
+        // Translate previous positions by the same correction to avoid adding
+        // artificial velocity on collision projection. Reject excessive stretch.
+        for i in 1..x.len() {
+            let target=guide.stretch_targets[i-1];
+            if (bounded_norm(x[i]-x[i-1])-target).abs() > target*0.10 + EPS {return false;}
+            prev[i]+=x[i]-guide.projection_before[i];
+            if !bounded(prev[i]) {return false;}
+        }
     }
     // Commit only a valid solve. The swaps preserve allocation capacities.
     std::mem::swap(&mut guide.position,&mut guide.candidate);
