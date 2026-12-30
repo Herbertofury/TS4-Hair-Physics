@@ -203,7 +203,8 @@ bool verify_immediate(const Recording &r) noexcept {
         c->IAGetVertexBuffers(1,1,&extra,&bytes,&offset);
         if(extra.Get()!=r.mesh.morph || bytes!=r.mesh.morph_stride || offset!=r.mesh.morph_offset)return false;
         for(u32 i=0;i<6;++i){
-            if(uses_vs(stage,i) && !bound(c1.Get(),true,i,r.pass.source[i]))return false;
+            if((uses_vs(stage,i) || (i==1 && r.pass.source[1].buffer)) &&
+               !bound(c1.Get(),true,i,r.pass.source[i]))return false;
             if(uses_gs(stage,i) && !bound(c1.Get(),false,i,r.pass.prior[i]))return false;
         }
     }else if(SUCCEEDED(c->QueryInterface(IID_PPV_ARGS(&c1)))) {
@@ -372,6 +373,9 @@ u64 Ticket::upload(u64 draw,const float *deltas,size_t n) noexcept {
 u32 Ticket::issue(u64 draw,u64 token,Range args) noexcept {
     if(stream_.expected_ || !token || token!=token_ || !current(draw) || !saved_.mesh.range.same(args))return 0;
     return submit(args,nullptr);
+}
+bool Ticket::ready_gpu(u64 draw) const noexcept {
+    return stream_.expected_ && !token_ && current(draw) && draw>stream_.lane_.last_;
 }
 u32 Ticket::issue_gpu(u64 draw,Range args,const gpu::Correction &packet) noexcept {
     if(!stream_.expected_ || token_ || !current(draw) || draw<=stream_.lane_.last_ ||

@@ -14,15 +14,6 @@ if(THP_FXC)
     DEPENDS post_skin.hlsl VERBATIM)
   add_library(ts4hp_dx11_backend STATIC dx11_backend.cpp "${stage_header}")
   foreach(variant IN ITEMS 658 900 902 931 933 967 992)
-    set(gs "${CMAKE_CURRENT_BINARY_DIR}/guarded_${variant}.hpp")
-    add_custom_command(OUTPUT "${gs}"
-      COMMAND "${THP_FXC}" /nologo /T gs_5_0 /E main /WX /Ges /DTHP_GPU_PACKET=1
-        /DVS_REF=${variant} /Vn ts4hp_guarded_${variant} /Fh "${gs}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/cas_shaders/cas.hlsl"
-      DEPENDS cas_shaders/cas.hlsl VERBATIM)
-    target_sources(ts4hp_dx11_backend PRIVATE "${gs}")
-  endforeach()
-  foreach(variant IN ITEMS 658 900 902 931 933 967 992)
     set(guarded "${CMAKE_CURRENT_BINARY_DIR}/guarded_${variant}.hpp")
     add_custom_command(OUTPUT "${guarded}"
       COMMAND "${THP_FXC}" /nologo /T gs_5_0 /E main /WX /Ges /DTHP_GPU_PACKET=1
@@ -36,7 +27,7 @@ if(THP_FXC)
   target_compile_definitions(ts4hp_dx11_backend PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX)
   target_compile_features(ts4hp_dx11_backend PUBLIC cxx_std_17)
   target_compile_options(ts4hp_dx11_backend PRIVATE /W4 /WX /permissive- /EHsc)
-  if(BUILD_TESTING)
+  if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     add_executable(dx11_backend_tests backend_tests.cpp)
     target_compile_options(dx11_backend_tests PRIVATE /W4 /WX /permissive- /EHsc)
     target_link_libraries(dx11_backend_tests PRIVATE ts4hp_dx11_backend d3d11 d3dcompiler)
@@ -52,7 +43,7 @@ if(THP_FXC)
     target_link_libraries(dx11_rust_fixture PRIVATE ts4hp_dx11_backend d3d11 d3dcompiler)
   endif()
 endif()
-if(BUILD_TESTING)
+if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
   add_library(warp_fixture SHARED EXCLUDE_FROM_ALL warp_fixture.cpp)
   target_compile_options(warp_fixture PRIVATE /W4 /permissive- /EHsc)
   target_link_libraries(warp_fixture PRIVATE d3d11 d3dcompiler)

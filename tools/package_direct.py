@@ -42,8 +42,8 @@ def build(dll, expected, revision, out):
     exports = {e.name for e in image.DIRECTORY_ENTRY_EXPORT.symbols}
     need(image.FILE_HEADER.Machine == 0x8664 and
          {b'thp_dx11_start_v1', b'thp_dx11_stop_v1', b'thp_dx11_status_v1',
-          b'thp_menu_start_v1', b'thp_menu_stop_v1', b'thp_menu_observe_v1'} <= exports,
-         'Wrong native target or missing menu')
+          b'thp_menu_start_v1', b'thp_menu_stop_v1', b'thp_menu_observe_v1', b'thp_engine_v1'} == exports,
+         'Wrong native target, missing engine or unexpected exports')
     need(not any(b'reshade' in e.dll.lower() for e in image.DIRECTORY_ENTRY_IMPORT),
          'Unapproved rendering dependency')
     apex = ROOT.parents[1] / 'Apex'

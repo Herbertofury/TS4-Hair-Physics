@@ -1,4 +1,4 @@
-#include "../guide_gpu.hpp"
+#include "../engine_api.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -38,9 +38,51 @@ struct Readback {
         return true;
     }
 };
-#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"case %u failure line %d: %s\n",ordinal,__LINE__,#x);return __LINE__;}}while(false)
+// The caller holds the exact file and loader references for this entire call.
+// Reject forwarded exports or tables from a different loaded image.
+bool in_image(HMODULE image,const void *p){
+    MEMORY_BASIC_INFORMATION info{};
+    return p && VirtualQuery(p,&info,sizeof(info))==sizeof(info) &&
+        info.Type==MEM_IMAGE && info.State==MEM_COMMIT && info.AllocationBase==image;
 }
-extern "C" __declspec(dllexport) int check_mesh(u32 ordinal,u32 vertices,u32 triangles,u32 nodes,u32 chains,
+const ts4hp::EngineApi *verified_api(HMODULE image,void *getter){
+    if(!image || !in_image(image,getter) ||
+       reinterpret_cast<void*>(GetProcAddress(image,"thp_engine_v1"))!=getter)return nullptr;
+    auto get=reinterpret_cast<ts4hp::GetEngine>(getter);
+    constexpr u32 size=sizeof(ts4hp::EngineApi);
+    if(get(size-1)!=nullptr || get(size+1)!=nullptr)return nullptr;
+    auto api=get(size);
+    if(!in_image(image,api) || api->bytes!=size || api->version!=1 ||
+       !in_image(image,reinterpret_cast<const void*>(api->create_guides)) ||
+       !in_image(image,reinterpret_cast<const void*>(api->step_guides)) ||
+       !in_image(image,reinterpret_cast<const void*>(api->destroy_guides)))return nullptr;
+    return api;
+}
+struct Solver {
+    const ts4hp::EngineApi *api;
+    std::unique_ptr<GuideGpu> local;
+    void *handle{};
+    u32 accepted{},declined{};
+    explicit Solver(const ts4hp::EngineApi *engine):api(engine){}
+    ~Solver(){if(handle)api->destroy_guides(handle);}
+    bool prepare(ID3D11DeviceContext1 *context,const GuideMesh &mesh){
+        if(api){
+            handle=api->create_guides(context,17,18,19,72,&mesh,1);
+            return handle!=nullptr;
+        }
+        local=std::make_unique<GuideGpu>();
+        return local->prepare(context,17,18,19,72,mesh,1);
+    }
+    bool step(const Output &input,const GuideFrame &request,Correction &out){
+        const u32 rc=api ? api->step_guides(handle,&input,&request,&out)
+                         : u32(local->step(input,request,out));
+        if(rc>1)throw rc;
+        if(rc)++accepted;else ++declined;
+        return rc==1;
+    }
+};
+#define CHECK(x) do{if(!(x)){std::fprintf(stderr,"case %u failure line %d: %s\n",ordinal,__LINE__,#x);return __LINE__;}}while(false)
+int run_case(const ts4hp::EngineApi *api,u32 ordinal,u32 vertices,u32 triangles,u32 nodes,u32 chains,
     const float *positions,const u32 *indices,const u32 *vertex,const u32 *guide,const u32 *binding,const u32 *links)try{
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> immediate;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
@@ -48,8 +90,8 @@ extern "C" __declspec(dllexport) int check_mesh(u32 ordinal,u32 vertices,u32 tri
     ComPtr<ID3D11DeviceContext1> c;
     CHECK(SUCCEEDED(immediate.As(&c)));
     GuideMesh mesh{vertices,triangles,nodes,chains,indices,vertex,guide,binding,links};
-    GuideGpu solver;
-    CHECK(solver.prepare(c.Get(),17,18,19,72,mesh,1));
+    Solver solver(api);
+    CHECK(solver.prepare(c.Get(),mesh));
     Stream pose,guard,axes;
     CHECK(pose.make(device.Get(),vertices)&&guard.make(device.Get(),16,true)&&axes.make(device.Get(),2*vertices));
     std::vector<float> basis(vertices*8),native(positions,positions+4*vertices),deltas(vertices*12);
@@ -85,6 +127,7 @@ extern "C" __declspec(dllexport) int check_mesh(u32 ordinal,u32 vertices,u32 tri
             wrong=input;++wrong.owner;CHECK(!solver.step(wrong,request,out));
         }
         CHECK(solver.step(input,request,out));
+        CHECK(out.guard && out.deltas && out.expected && !std::memcmp(&out.stamp,&request.stamp,sizeof(Stamp)));
         Correction other;
         CHECK(!solver.step(input,request,other)&&!other.guard);
         u32 words[21]{};
@@ -107,8 +150,49 @@ extern "C" __declspec(dllexport) int check_mesh(u32 ordinal,u32 vertices,u32 tri
         max_moved=std::max(max_moved,moved);
         peak=std::max(peak,max_delta);residual=max_delta;
     }
+    CHECK(solver.accepted==241 && solver.declined==246);
+    std::printf("GUIDE_PATH ordinal=%u mode=%s accepted=%u declined=%u\n",
+                ordinal,api?"engine_v1":"standalone",solver.accepted,solver.declined);
     std::printf("GUIDE ordinal=%u peak=%.9g residual=%.9g max_moved=%u\n",ordinal,peak,residual,max_moved);
     std::fflush(stdout);
     CHECK(max_moved>0 && peak>0 && peak<=.02f && residual<=std::min(.001f,peak*.1f));
     return 0;
+}catch(...){return -1;}
+}
+// Keep the existing standalone export for the capacity test.
+extern "C" __declspec(dllexport) int check_mesh(u32 ordinal,u32 vertices,u32 triangles,u32 nodes,u32 chains,
+    const float *positions,const u32 *indices,const u32 *vertex,const u32 *guide,const u32 *binding,const u32 *links){
+    return run_case(nullptr,ordinal,vertices,triangles,nodes,chains,positions,indices,vertex,guide,binding,links);
+}
+extern "C" __declspec(dllexport) int check_mesh_engine_v1(HMODULE image,void *getter,
+    u32 ordinal,u32 vertices,u32 triangles,u32 nodes,u32 chains,const float *positions,
+    const u32 *indices,const u32 *vertex,const u32 *guide,const u32 *binding,const u32 *links)try{
+    const auto *api=verified_api(image,getter);
+    CHECK(api!=nullptr);
+    return run_case(api,ordinal,vertices,triangles,nodes,chains,positions,indices,vertex,guide,binding,links);
+}catch(...){return -1;}
+extern "C" __declspec(dllexport) int get_profile_callbacks_v1(HMODULE image,void *getter,void **out){
+    if(!out)return 1;
+    const auto *api=verified_api(image,getter);
+    if(!api)return 2;
+    void *items[]={reinterpret_cast<void*>(api->prepare_profile),reinterpret_cast<void*>(api->view_profile),
+                   reinterpret_cast<void*>(api->release_profile)};
+    for(auto *p:items)if(!in_image(image,p))return 3;
+    std::memcpy(out,items,sizeof(items));
+    return 0;
+}
+extern "C" int check_scene(const ts4hp::EngineApi*,const thp_profile_input_v1*,const float*,
+                          const void*,size_t,const char*);
+extern "C" __declspec(dllexport) int check_packaged_scene_v1(HMODULE image,void *getter,
+    const thp_profile_input_v1 *input,const float *xyz,const void *vs,size_t length)try{
+    const auto *api=verified_api(image,getter);
+    if(!api || !xyz || !input || !vs || length!=4024 ||
+       !in_image(image,reinterpret_cast<const void*>(api->prepare_witness)) ||
+       !in_image(image,reinterpret_cast<const void*>(api->drop_witness)) ||
+       !in_image(image,reinterpret_cast<const void*>(api->capture_pass)) ||
+       !in_image(image,reinterpret_cast<const void*>(api->create)) ||
+       !in_image(image,reinterpret_cast<const void*>(api->begin)) ||
+       !in_image(image,reinterpret_cast<const void*>(api->issue)) ||
+       !in_image(image,reinterpret_cast<const void*>(api->destroy)))return -2;
+    return check_scene(api,input,xyz,vs,length,"06a508314174ad6051889e3150172df250c2b874d257bba0fe0737d7992e85e0");
 }catch(...){return -1;}

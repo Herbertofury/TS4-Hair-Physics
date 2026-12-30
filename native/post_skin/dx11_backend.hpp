@@ -156,6 +156,7 @@ public:
     // to upload(). The producer owns the views until the call returns.
     // 0 = not issued, 1 = issued/restored, 2 = issued/disable. Even a
     // shader-side fallback is issued once and must NEVER be replayed.
+    bool ready_gpu(u64 draw) const noexcept;
     u32 issue_gpu(u64 draw,Range range,const gpu::Correction &packet) noexcept;
 private:
     bool current(u64 draw) const noexcept;

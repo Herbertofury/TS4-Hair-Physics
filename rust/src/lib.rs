@@ -35,3 +35,6 @@ pub mod seams;
 pub mod mesh_motion_test;
 #[cfg(test)]
 mod gpu_stream_test;
+pub mod profile_bridge;
+pub mod render_witness;
+pub mod witness_bridge;

@@ -21,7 +21,7 @@ pub enum Error {
 }
 
 #[cfg(windows)]
-fn sha256(data: &[u8]) -> Result<Digest, Error> {
+pub(crate) fn sha256(data: &[u8]) -> Result<Digest, Error> {
     #[link(name = "bcrypt")]
     extern "system" {
         fn BCryptHash(
@@ -56,7 +56,7 @@ fn sha256(data: &[u8]) -> Result<Digest, Error> {
 }
 
 #[cfg(target_os = "linux")]
-fn sha256(data: &[u8]) -> Result<Digest, Error> {
+pub(crate) fn sha256(data: &[u8]) -> Result<Digest, Error> {
     #[link(name = "crypto")]
     extern "C" {
         fn SHA256(p: *const u8, len: usize, output: *mut u8) -> *mut u8;
@@ -72,7 +72,7 @@ fn sha256(data: &[u8]) -> Result<Digest, Error> {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn sha256(_: &[u8]) -> Result<Digest, Error> {
+pub(crate) fn sha256(_: &[u8]) -> Result<Digest, Error> {
     Err(Error::Digest)
 }
 

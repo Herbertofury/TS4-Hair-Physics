@@ -1,0 +1,176 @@
+"""Exercise the packaged engine profile APIs with seven EA and five CC sources.
+
+An offline neutral-bind test. Vertex skin and index streams are derived from
+local sources with test palette numbering. No game launch or exported meshes.
+"""
+import argparse
+from contextlib import ExitStack
+from pathlib import Path
+import os
+import re
+import subprocess
+import sys
+
+import qa_gpu_stream as gpu
+import qa_style_cc as cc
+import qa_style_fixtures as ea
+from build_ea_catalog import check_path, sha, write_json
+from pack_live_catalog import source_pin
+from qa_isolated_profile import held_source
+
+TEST = "profile_bridge::tests::packaged_profile_bridge"
+LAYOUT = re.compile(
+    r"case=(\d+) vertices=(\d+) triangles=(\d+) nodes=(\d+) chains=(\d+) max_nodes=(\d+)")
+PROOF = re.compile(
+    r"THP_PROFILE_CASE ordinal=(\d+) route=engine_v1 ib_width=(\d+) checks=(\d+) stale=2 released=1")
+FIELDS = ("ordinal", "vertices", "triangles", "nodes", "chains", "max_nodes")
+VS_SHA = "06a508314174ad6051889e3150172df250c2b874d257bba0fe0737d7992e85e0"
+PRECOMP_SHA = "62ffab0f85c3af8ace5a375c968216d1ada2b1c9c2d18f32aa4b25d250a0b101"
+
+
+def parse(stdout, pins, pairs, scene):
+    lines = stdout.decode("utf-8", "strict").splitlines()
+    headers = [line for line in lines if line.startswith("THP_GPU_PACKAGE ")]
+    ea.require(headers == ["THP_GPU_PACKAGE revision={REVISION} manifest={MANIFEST} dll={DLL}".format(**pins)],
+               "Wrong or missing packaged engine identity")
+    ea.require(sum(line.startswith("test result: ok. 1 passed; 0 failed;") for line in lines) == 1,
+               "Expected exactly one passing packaged profile test")
+    layouts = [LAYOUT.fullmatch(line) for line in lines if line.startswith("case=")]
+    proofs = [PROOF.fullmatch(line) for line in lines if line.startswith("THP_PROFILE_CASE ")]
+    ea.require(len(layouts) == len(proofs) == len(pairs) == 12 and all(layouts) and all(proofs),
+               "Missing or malformed profile results")
+    scenes = [line for line in lines if line.startswith("THP_SCENE ")]
+    expected = [f"THP_SCENE ordinal={i} rc=0" for i in (0, 2, 4, 6)] if scene else []
+    ea.require(scenes == expected, "Unexpected scene test coverage")
+    rows = []
+    for ordinal, (layout, proof, pair) in enumerate(zip(layouts, proofs, pairs)):
+        row = dict(zip(FIELDS, map(int, layout.groups())))
+        index, width, negatives = map(int, proof.groups())
+        ea.require(row["ordinal"] == index == ordinal and width == (2 if ordinal % 2 == 0 else 4)
+                   and negatives == (6 if ordinal < 7 else 5), "Wrong route, order or negative coverage")
+        ea.require(0 < row["vertices"] <= 250000 and 0 < row["triangles"] <= 500000
+                   and 0 < 2 * row["chains"] <= row["nodes"] <= 4096
+                   and 2 <= row["max_nodes"] <= min(128, row["nodes"]), "Invalid GPU layout")
+        part, mesh = pair
+        ea.require(part[:4] == b"CASP" and mesh[:4] == b"GEOM", "Mismatched asset pair")
+        row.update(source="EA" if ordinal < 7 else "CC", ib_width=width, negative_checks=negatives,
+                   casp_sha256=sha(part[24:]), geom_sha256=sha(mesh[24:]),
+                   stale_view_rejected=True, repeated_release_rejected=True, released=True,
+                   scene_verified=scene and ordinal in (0, 2, 4, 6))
+        rows.append(row)
+    return rows
+
+
+def fixtures(game):
+    sys.path.insert(0, str(ea.PROJECT / "src"))
+    frames, baseline = ea.samples(game)
+    with cc.decoder() as (exe, _):
+        more, custom = cc.prepare(game, exe)
+    common = [f for f in frames if f[:4] in (b"RIG ", b"SCAL")]
+    ea.require(len(common) == 2 and common == [f for f in more if f[:4] in (b"RIG ", b"SCAL")]
+               and baseline["game_sha256"] == custom["game_sha256"], "Neutral rig or head mismatch")
+    sources = []
+    for sequence, count in [(frames, 7), (more, 5)]:
+        selected = [f for f in sequence if f[:4] in (b"CASP", b"GEOM")]
+        ea.require([f[:4] for f in selected] == [b"CASP", b"GEOM"] * count,
+                   "Incomplete geometry matrix")
+        sources.extend(selected)
+    pairs = list(zip(sources[::2], sources[1::2]))
+    return b"".join(common + sources), pairs, baseline, custom
+
+
+def scene_stage(locks, game, pin):
+    stage = ea.PROJECT / "generated/guide-warp/Release/guide_stage.exe"
+    precomp = game / "Game/Bin/res/Shaders_DX11.precomp"
+    for path, expected in ((stage, pin), (precomp, PRECOMP_SHA)):
+        check_path(path)
+        locks.enter_context(held_source(path))
+        ea.require(path.is_file() and re.fullmatch(r"[0-9a-f]{64}", expected)
+                   and source_pin(path).hex() == expected, "Scene input pin mismatch")
+    ea.require(stage.lstat().st_nlink == 1, "Unexpected reader link")
+    result = subprocess.run([str(stage), str(precomp)], capture_output=True, timeout=90)
+    ea.require(result.returncode == 0 and len(result.stdout) == 4024
+               and sha(result.stdout) == VS_SHA, "Unexpected scene reader result")
+    return result.stdout
+
+
+def execute(args, locks):
+    game = args.game.resolve(strict=True)
+    root = ea.PROJECT / "Dev"
+    helper = args.dll.resolve(strict=True)
+    helper_pin = args.sha256.lower()
+    identity = gpu.verify_library(helper, helper_pin)
+    locks.enter_context(held_source(helper))
+    folder, _ = gpu.bundle_path(args.bundle)
+    for name in gpu.side.FILES:
+        locks.enter_context(held_source(gpu.side.checked(folder / name)))
+    game_exe = game / "Game/Bin/TS4_x64.exe"
+    check_path(game_exe)
+    pins, original = gpu.verify_bundle(folder, args.manifest_sha256.lower(), source_pin(game_exe).hex())
+    for path in [ea.CATALOG, ea.CATALOG.with_suffix(".json")]:
+        check_path(path)
+        locks.enter_context(held_source(path))
+    if args.out:
+        check_path(args.out.absolute().parent)
+        ea.require(args.out.resolve().is_relative_to((ea.PROJECT / "evidence").resolve())
+                   and args.out.suffix == ".json" and not args.out.exists(),
+                   "Expected a new private evidence JSON path")
+    scene = args.scene_reader_sha256 is not None
+    prefix = scene_stage(locks, game, args.scene_reader_sha256.lower()) if scene else b""
+    stream, pairs, baseline, custom = fixtures(game)
+    stream = prefix + stream
+    ea.require(baseline["game_sha256"] == pins["GAME"] and
+               baseline["catalog_sha256"] == source_pin(ea.CATALOG).hex(),
+               "Different game or catalog revision")
+    sources = [Path(__file__), Path(gpu.__file__), Path(ea.__file__), Path(cc.__file__)]
+    sources.extend(root / item for item in [
+        "rust/src/profile_bridge.rs", "rust/src/gpu_stream_test.rs", "include/hair/profile_bridge.h",
+        "native/dx11/guide_warp/tests.cpp", "native/dx11/engine_api.hpp"])
+    before = {p.name: source_pin(p).hex() for p in sources}
+    env = {k: v for k, v in os.environ.items()
+           if not k.upper().startswith("THP_GUIDE_PACKAGE_") and k.upper() != "THP_GUIDE_SCENE"}
+    env.update({"THP_GUIDE_PACKAGE_" + k: v for k, v in pins.items()})
+    env.update(THP_GUIDE_WARP=str(helper), THP_GUIDE_WARP_SHA256=helper_pin,
+               THP_GUIDE_STREAM_SHA256=sha(stream), THP_EA_CATALOG=str(ea.CATALOG),
+               THP_PROFILE_CATALOG_SHA256=baseline["catalog_sha256"])
+    if scene:
+        env["THP_GUIDE_SCENE"] = "1"
+    run = subprocess.run(["cargo", "test", "--manifest-path", "rust/Cargo.toml", "--locked", "--release",
+                          "--lib", "--", "--exact", TEST, "--ignored", "--nocapture"],
+                         cwd=root, env=env, input=stream, stdout=subprocess.PIPE)
+    sys.stdout.buffer.write(run.stdout)
+    ea.require(run.returncode == 0, "Packaged profile API test failed")
+    rows = parse(run.stdout, pins, pairs, scene)
+    ea.require(gpu.verify_library(helper, helper_pin) == identity, "Test helper changed")
+    ea.require(gpu.verify_bundle(folder, pins["MANIFEST"], pins["GAME"]) == (pins, original),
+               "Package changed during validation")
+    ea.require(all(before[p.name] == source_pin(p).hex() for p in sources), "Test source changed")
+    if args.out:
+        write_json(args.out, dict(schema=1, kind="packaged-profile-bridge", live_verified=False,
+            scene_verified=scene, scene_reader_sha256=args.scene_reader_sha256,
+            vs992_sha256=VS_SHA if scene else None, precomp_sha256=PRECOMP_SHA if scene else None,
+            raw_assets_retained=False, fixture_stream_sha256=sha(stream),
+            submitted_streams="source-derived neutral test buffers with remapped joints",
+            helper_sha256=helper_pin, catalog_sha256=baseline["catalog_sha256"],
+            source_sha256=before, game_sha256=baseline["game_sha256"], stdout_sha256=sha(run.stdout),
+            package=dict(revision=pins["REVISION"], dll_sha256=pins["DLL"], script_sha256=pins["SCRIPT"],
+                         manifest_sha256=pins["MANIFEST"], getter="thp_engine_v1", version=1),
+            ea_sha256=baseline["stream_sha256"], cc_sha256=custom["frame_sha256"], cases=rows))
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--game", type=Path, required=True)
+    cli.add_argument("--dll", type=Path, required=True, help="Pinned guide_warp.dll helper")
+    cli.add_argument("--sha256", required=True, help="Helper SHA-256")
+    cli.add_argument("--bundle", type=Path, required=True)
+    cli.add_argument("--manifest-sha256", required=True)
+    cli.add_argument("--scene-reader-sha256", help="Enable four additional VS992 scene cases")
+    cli.add_argument("--out", type=Path)
+    args = cli.parse_args()
+    with ExitStack() as locks:
+        execute(args, locks)
+
+
+if __name__ == "__main__":
+    main()

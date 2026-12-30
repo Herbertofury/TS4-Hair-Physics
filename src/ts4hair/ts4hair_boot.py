@@ -85,6 +85,27 @@ def result_code(value):
     return int(getattr(value, 'value', value))
 
 
+def require_engine(native, library):
+    # Check the x64 ABI before starting the observer. The getter never
+    # submits commands or attaches to a device.
+    class Size(native._SimpleCData):
+        _type_ = 'I'
+
+    class Pointer(native._SimpleCData):
+        _type_ = 'P'
+
+    class Getter(native.CFuncPtr):
+        _flags_ = native.FUNCFLAG_STDCALL
+        _restype_ = Pointer
+        _argtypes_ = (Size,)
+
+    get = Getter(('thp_engine_v1', library))
+    def present(size):
+        value = get(size)
+        return bool(getattr(value, 'value', value))
+    require(present(112) and not present(111) and not present(113), 'engine ABI mismatch')
+
+
 def start():
     global _handle, _status, _client_source
     require(_handle is None and sys.platform == 'win32' and sys.version_info[:2] == (3, 7),
@@ -118,6 +139,7 @@ def start():
             _handle = native.LoadLibrary(str(library))
 
         _handle = Library()
+        require_engine(native, _handle)
         _status = Status(('thp_dx11_status_v1', _handle))
         launch = Start(('thp_dx11_start_v1', _handle))
         require(result_code(launch(str(log))) == 1, 'native start declined')
@@ -136,7 +158,7 @@ def start():
         except Exception:
             _client_source = None
         with log.with_suffix('.json').open('x') as stream:
-            json.dump(dict(client_events_registered=_client_source is not None,
+            json.dump(dict(engine_abi=1, client_events_registered=_client_source is not None,
                            native_status=result_code(_status()), menu_worker_started=menu_accepted,
                            revision=REVISION, observation_only=True), stream)
     except Exception as error:

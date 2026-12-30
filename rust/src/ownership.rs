@@ -76,6 +76,9 @@ pub struct Draw<'a> {
     palette: u64,
     bones: &'a [u32; 60],
 }
+impl Draw<'_> {
+    pub(crate) fn submission(&self) -> Submission { self.submission }
+}
 /// Source-verified native pose from the actor side of the adapter in the
 /// exact GEOM order. A wardrobe snapshot alone cannot supply this evidence.
 #[derive(Clone, Copy)]
