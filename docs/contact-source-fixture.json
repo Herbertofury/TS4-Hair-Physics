@@ -1,0 +1,20 @@
+{
+  "state": "ACTUAL_READ_ONLY_CC_GEOM_DERIVED_CONTACT_SCALE_FIXTURE",
+  "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+  "package_bytes": 5360305,
+  "geom_key": "015A1849:80744392:92E9DBFE8E04227C",
+  "geom_sha256": "848513d0f51bb944387cdbe50292be534a97a8d2e7315d3f6314583617f5f0ab",
+  "vertices": 5462,
+  "triangles": 5817,
+  "unique_nonzero_edges": 11115,
+  "median_edge_length": 0.009922976563121872,
+  "extents": [
+    0.2182920277118683,
+    0.17454099655151367,
+    0.23606585711240768
+  ],
+  "original_unchanged": true,
+  "no_raw_assets_saved": true,
+  "actualNativePoseOrCollisionsClaim": false,
+  "scope": "Actual read-only authored GEOM measurement via existing DBPF/GEOM parser. Regression uses synthetic capsule and guide geometry scaled by real median edge length; not native guide extraction, posed body or in-game visual proof."
+}

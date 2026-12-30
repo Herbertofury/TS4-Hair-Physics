@@ -1,0 +1,3289 @@
+{
+  "source_packages": 8,
+  "geom_resources": 53,
+  "total_vertices": 198865,
+  "rust_parser_equivalent": true,
+  "active_rig_qualified": false,
+  "runtime_game_claim": false,
+  "rows": [
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:806DE2C9:92E9DBFE8E04227C",
+      "raw_sha256": "44d4fcd391bbc6eeee54cf36229393d314a4c4633037ba4e689d13d97dd0d75e",
+      "raw_extent": 277853,
+      "version": 14,
+      "vertices": 2755,
+      "triangles": 2396,
+      "vertex_offset": 648,
+      "vertex_extent": 220400,
+      "vertex_stride": 80,
+      "vertex_sha256": "ab436dccb51392132c27e5c253adb77ea6dbc005a7c1ca9917ed82b7234c4622",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 221057,
+      "index_width": 2,
+      "index_count": 7188,
+      "index_extent": 14376,
+      "index_sha256": "8d661b3c6758000675c6afc4d7db27e144dbab65413d43363bb3b12f63bd03b9"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:806DE2CA:92E9DBFE8E04227C",
+      "raw_sha256": "f212cefd116b1ae72fd6f8e3bfb764d05b3b0b2c1048c1663906bbc849c3a917",
+      "raw_extent": 482735,
+      "version": 14,
+      "vertices": 4819,
+      "triangles": 4617,
+      "vertex_offset": 648,
+      "vertex_extent": 385520,
+      "vertex_stride": 80,
+      "vertex_sha256": "1f82236260d0b1acbebe2022717d7e229406658cfd32b8b7429d21a0688692a3",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 386177,
+      "index_width": 2,
+      "index_count": 13851,
+      "index_extent": 27702,
+      "index_sha256": "4821ad4de2ff09363c59ef420d682e893e57fdf8c4c0b422c64a504b21a9afcd"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:806FBC60:92E9DBFE8E04227C",
+      "raw_sha256": "8b19159279bac70e008a03b692fa69079ae38a3ca7cd440e46798e89d54407c9",
+      "raw_extent": 138571,
+      "version": 14,
+      "vertices": 1427,
+      "triangles": 981,
+      "vertex_offset": 648,
+      "vertex_extent": 114160,
+      "vertex_stride": 80,
+      "vertex_sha256": "fde8a91231552e7c4b0225fd599c26b42c5f6d738b0ea7ea5235b3c011abffb4",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 114817,
+      "index_width": 2,
+      "index_count": 2943,
+      "index_extent": 5886,
+      "index_sha256": "2f46363db180601291e1c19a224745a2c6d65bcb9c3c5595d8dd93eeed4a04be"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:806FBC63:92E9DBFE8E04227C",
+      "raw_sha256": "0be2772b82b0e4f3a522e5f1e5bafdc0893e7f7fe9eae09a3d14bb004a543a25",
+      "raw_extent": 207443,
+      "version": 14,
+      "vertices": 2148,
+      "triangles": 1627,
+      "vertex_offset": 648,
+      "vertex_extent": 171840,
+      "vertex_stride": 80,
+      "vertex_sha256": "afcf5e9e931e0cfc2cc66dc541cbd140960d9e1c9899ddcbf257bff6b0120780",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 172497,
+      "index_width": 2,
+      "index_count": 4881,
+      "index_extent": 9762,
+      "index_sha256": "5f38ccbe89e38ecfe29f246465a810b8b62775dfc80abdcd20580c002cac9167"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:80726014:92E9DBFE8E04227C",
+      "raw_sha256": "26c91efc4f2394bcbe8b882998143e3d7292329c00df07b73494ddff2a30081f",
+      "raw_extent": 874501,
+      "version": 14,
+      "vertices": 8202,
+      "triangles": 9106,
+      "vertex_offset": 648,
+      "vertex_extent": 656160,
+      "vertex_stride": 80,
+      "vertex_sha256": "6d39eabe9a58953eb51a798035cda675f8544b5b39ba180bbd85f4c4b01e2b0e",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 656817,
+      "index_width": 2,
+      "index_count": 27318,
+      "index_extent": 54636,
+      "index_sha256": "344e5219f75f0ecb51e5a97bc678c5b037eddf9d7b021d55ed651e63ad923a6c"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:80726017:92E9DBFE8E04227C",
+      "raw_sha256": "c1f3622ce96552eca3eb9ebc5fe45026f38f0fd5fc04b5a02409de11623b75ce",
+      "raw_extent": 567271,
+      "version": 14,
+      "vertices": 5247,
+      "triangles": 5565,
+      "vertex_offset": 648,
+      "vertex_extent": 419760,
+      "vertex_stride": 80,
+      "vertex_sha256": "8f42019b62fe5199fe557d6157778052dce5b6f1717c9355f4b68cc15cbb8ff1",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 420417,
+      "index_width": 2,
+      "index_count": 16695,
+      "index_extent": 33390,
+      "index_sha256": "33ec5ed7393573dc9e43c97773a331520e685a598441d5380d3d7c5ab6c55d04"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:80744390:92E9DBFE8E04227C",
+      "raw_sha256": "385e36e52bd357d91ffc4faaa550a8efbfec606a61348d7a3cb2fc02dd240a25",
+      "raw_extent": 332343,
+      "version": 14,
+      "vertices": 3262,
+      "triangles": 2945,
+      "vertex_offset": 648,
+      "vertex_extent": 260960,
+      "vertex_stride": 80,
+      "vertex_sha256": "5525b2ad4964c100f441d47e107ddeb108885d6b40c9aeb09a3f3b03aa60b5ef",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 261617,
+      "index_width": 2,
+      "index_count": 8835,
+      "index_extent": 17670,
+      "index_sha256": "7abe96cce764c2e1d91355f7dd4662380b5c9158ab41ae67cae43db672b9d20b"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:80744391:92E9DBFE8E04227C",
+      "raw_sha256": "ccb1577b775d7f1931d39c84b620c1d307396e57b39fa14a121d09e8b985bc10",
+      "raw_extent": 172871,
+      "version": 14,
+      "vertices": 1776,
+      "triangles": 1297,
+      "vertex_offset": 648,
+      "vertex_extent": 142080,
+      "vertex_stride": 80,
+      "vertex_sha256": "e877b016beb32e5d5672b2b1bdade8621a817aa4d6850debe6915492c49b9404",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 142737,
+      "index_width": 2,
+      "index_count": 3891,
+      "index_extent": 7782,
+      "index_sha256": "337cdc9383bb6dfc073c615d55fbf7bdf6d192ad6c5553dd2bd2fcf27f9d3856"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:80744392:92E9DBFE8E04227C",
+      "raw_sha256": "848513d0f51bb944387cdbe50292be534a97a8d2e7315d3f6314583617f5f0ab",
+      "raw_extent": 588915,
+      "version": 14,
+      "vertices": 5462,
+      "triangles": 5817,
+      "vertex_offset": 648,
+      "vertex_extent": 436960,
+      "vertex_stride": 80,
+      "vertex_sha256": "affa9774120692396bb834aba8a98d33885cd7139cc1e071d3271e9f0e41d887",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 437617,
+      "index_width": 2,
+      "index_count": 17451,
+      "index_extent": 34902,
+      "index_sha256": "bb42c1fdf7450835721f109dd217b1e83fd2b63e3dba010c59598ab091d87ef6"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:80744393:92E9DBFE8E04227C",
+      "raw_sha256": "ea2a55c8d6b5ae8c08208a5ee16290b605993afc04a56ce9b30a80e7d12c21f3",
+      "raw_extent": 533521,
+      "version": 14,
+      "vertices": 5003,
+      "triangles": 5226,
+      "vertex_offset": 648,
+      "vertex_extent": 400240,
+      "vertex_stride": 80,
+      "vertex_sha256": "9ad8d4858c1f84bc1511573fe6df158f20639dc4c2cf79ac862a2e1a464fe7a7",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 400897,
+      "index_width": 2,
+      "index_count": 15678,
+      "index_extent": 31356,
+      "index_sha256": "194d2163b8874cced338e090d28d20ce8242c8704499a425c3e57fc7e0cd18b3"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:80749E8D:92E9DBFE8E04227C",
+      "raw_sha256": "4d7920e17d5180a4a767c0ac9848236c3e19912b0780cb4504d16016eb0a6831",
+      "raw_extent": 738021,
+      "version": 14,
+      "vertices": 7062,
+      "triangles": 7540,
+      "vertex_offset": 648,
+      "vertex_extent": 564960,
+      "vertex_stride": 80,
+      "vertex_sha256": "c6f95a66b367f365e9470fc1bebdeadc1da1f44336c6a7b568b61d4b3a1c8245",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 565617,
+      "index_width": 2,
+      "index_count": 22620,
+      "index_extent": 45240,
+      "index_sha256": "444427a5b7b1a70a7a317b0c01eac8e877e6bcd1bd4ee696328e9910a2f31642"
+    },
+    {
+      "package_sha256": "0c801ecbaab79e992e2bb0c89ef6ed2089097f48ffba1441f60d29128c527ecf",
+      "tgi": "015A1849:80749E8E:92E9DBFE8E04227C",
+      "raw_sha256": "057d1a8082aa54ee24a8dc8566d21015f3944655f49a022cfc87e0309e0f8e20",
+      "raw_extent": 469671,
+      "version": 14,
+      "vertices": 4410,
+      "triangles": 4461,
+      "vertex_offset": 648,
+      "vertex_extent": 352800,
+      "vertex_stride": 80,
+      "vertex_sha256": "212c0a77f0274d2e493de4958bca0ec01df828b86f3c6cd96d6fe6deb3b0dae8",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 353457,
+      "index_width": 2,
+      "index_count": 13383,
+      "index_extent": 26766,
+      "index_sha256": "62bd0450db3e39cde239fb57d7f912a895fc83b2d9e861efe6a0d102e7805fae"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:807D0044:5108BD9288222D16",
+      "raw_sha256": "9dce52ec116a5075fc95c4221dcb9ea1dd6d21e4d35310c7a4f7187a5dade671",
+      "raw_extent": 879,
+      "version": 14,
+      "vertices": 3,
+      "triangles": 1,
+      "vertex_offset": 580,
+      "vertex_extent": 192,
+      "vertex_stride": 64,
+      "vertex_sha256": "ef657d996c5a9834bc549ea62b2191711228acdddf9cbb244e9640cef8a7a7a6",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 781,
+      "index_width": 2,
+      "index_count": 3,
+      "index_extent": 6,
+      "index_sha256": "90c2698921ca9fd02950be353f721888760e33ab5095a21e50f1e4360b6de1a0"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:807D0045:5108BD9288222D16",
+      "raw_sha256": "add1956be280ab5f52e8885d3b8f6c8f6d24afd7926955697d4726c2f7ea069b",
+      "raw_extent": 855,
+      "version": 14,
+      "vertices": 3,
+      "triangles": 1,
+      "vertex_offset": 580,
+      "vertex_extent": 192,
+      "vertex_stride": 64,
+      "vertex_sha256": "937c2c94edc2ab68bad4178c3f7285f727a6ef3de9ae63f1777d9df638c3693e",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 781,
+      "index_width": 2,
+      "index_count": 3,
+      "index_extent": 6,
+      "index_sha256": "90c2698921ca9fd02950be353f721888760e33ab5095a21e50f1e4360b6de1a0"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:807D0046:5108BD9288222D16",
+      "raw_sha256": "e8d858ce0fdd952987fd3de83c619071e8bdc80bd3d95f5ae88a28f4eb665508",
+      "raw_extent": 855,
+      "version": 14,
+      "vertices": 3,
+      "triangles": 1,
+      "vertex_offset": 580,
+      "vertex_extent": 192,
+      "vertex_stride": 64,
+      "vertex_sha256": "937c2c94edc2ab68bad4178c3f7285f727a6ef3de9ae63f1777d9df638c3693e",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 781,
+      "index_width": 2,
+      "index_count": 3,
+      "index_extent": 6,
+      "index_sha256": "90c2698921ca9fd02950be353f721888760e33ab5095a21e50f1e4360b6de1a0"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:807D0047:5108BD9288222D16",
+      "raw_sha256": "f15af5fd263a70e71b5e4553a3853d2303e7eef06fa641ccdf71c7e56f85475b",
+      "raw_extent": 855,
+      "version": 14,
+      "vertices": 3,
+      "triangles": 1,
+      "vertex_offset": 580,
+      "vertex_extent": 192,
+      "vertex_stride": 64,
+      "vertex_sha256": "937c2c94edc2ab68bad4178c3f7285f727a6ef3de9ae63f1777d9df638c3693e",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 781,
+      "index_width": 2,
+      "index_count": 3,
+      "index_extent": 6,
+      "index_sha256": "90c2698921ca9fd02950be353f721888760e33ab5095a21e50f1e4360b6de1a0"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:808ABA54:5108BD9288222D16",
+      "raw_sha256": "b42c7e205480d20fe312347ba604fe98ab8db673c775594c4ab6f9ef702fea21",
+      "raw_extent": 191799,
+      "version": 14,
+      "vertices": 2038,
+      "triangles": 1457,
+      "vertex_offset": 580,
+      "vertex_extent": 130432,
+      "vertex_stride": 64,
+      "vertex_sha256": "bfba150ce30ab8eff6948b62a3f6c830311cba503657df8cdd08b108cc8bee3a",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 131021,
+      "index_width": 2,
+      "index_count": 4371,
+      "index_extent": 8742,
+      "index_sha256": "84f3f84c7824f62f449c18b6c838129392718f17c320c6e16c118d7cd23a0687"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:808ABA57:5108BD9288222D16",
+      "raw_sha256": "c24f71c1533dba08d9c3f4fa358ce65af41a72d70d99bdf64f81fb246d2b8f2a",
+      "raw_extent": 855,
+      "version": 14,
+      "vertices": 3,
+      "triangles": 1,
+      "vertex_offset": 580,
+      "vertex_extent": 192,
+      "vertex_stride": 64,
+      "vertex_sha256": "937c2c94edc2ab68bad4178c3f7285f727a6ef3de9ae63f1777d9df638c3693e",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 781,
+      "index_width": 2,
+      "index_count": 3,
+      "index_extent": 6,
+      "index_sha256": "90c2698921ca9fd02950be353f721888760e33ab5095a21e50f1e4360b6de1a0"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:808D5DED:5108BD9288222D16",
+      "raw_sha256": "994b6fb17b2658f4593dd6c6978807c5e383935cd72d59e1b0d39b9e576dcd39",
+      "raw_extent": 191799,
+      "version": 14,
+      "vertices": 2038,
+      "triangles": 1457,
+      "vertex_offset": 580,
+      "vertex_extent": 130432,
+      "vertex_stride": 64,
+      "vertex_sha256": "bfba150ce30ab8eff6948b62a3f6c830311cba503657df8cdd08b108cc8bee3a",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 131021,
+      "index_width": 2,
+      "index_count": 4371,
+      "index_extent": 8742,
+      "index_sha256": "84f3f84c7824f62f449c18b6c838129392718f17c320c6e16c118d7cd23a0687"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:808D5DEE:5108BD9288222D16",
+      "raw_sha256": "97f58f2ab343a6a4e0be3cf8be14b57828389bc47e32e4613143444871182b8c",
+      "raw_extent": 855,
+      "version": 14,
+      "vertices": 3,
+      "triangles": 1,
+      "vertex_offset": 580,
+      "vertex_extent": 192,
+      "vertex_stride": 64,
+      "vertex_sha256": "937c2c94edc2ab68bad4178c3f7285f727a6ef3de9ae63f1777d9df638c3693e",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 781,
+      "index_width": 2,
+      "index_count": 3,
+      "index_extent": 6,
+      "index_sha256": "90c2698921ca9fd02950be353f721888760e33ab5095a21e50f1e4360b6de1a0"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:808F9B79:5108BD9288222D16",
+      "raw_sha256": "b24104ab25701ef50b1ab68c7b8b6dd91b476640e12fc6d848495a9586150f27",
+      "raw_extent": 855,
+      "version": 14,
+      "vertices": 3,
+      "triangles": 1,
+      "vertex_offset": 580,
+      "vertex_extent": 192,
+      "vertex_stride": 64,
+      "vertex_sha256": "937c2c94edc2ab68bad4178c3f7285f727a6ef3de9ae63f1777d9df638c3693e",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 781,
+      "index_width": 2,
+      "index_count": 3,
+      "index_extent": 6,
+      "index_sha256": "90c2698921ca9fd02950be353f721888760e33ab5095a21e50f1e4360b6de1a0"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:808F9B7A:5108BD9288222D16",
+      "raw_sha256": "9b95868d696dc30e2adb51b6cb7da38447d6f579bc04058bb3fdef59652c379c",
+      "raw_extent": 377369,
+      "version": 14,
+      "vertices": 4139,
+      "triangles": 3868,
+      "vertex_offset": 580,
+      "vertex_extent": 264896,
+      "vertex_stride": 64,
+      "vertex_sha256": "4092fee4377cea2a8cdaefbd68852c389c56544758b2e787164301fb644b7661",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 265485,
+      "index_width": 2,
+      "index_count": 11604,
+      "index_extent": 23208,
+      "index_sha256": "ebc8e67f0f255b9e088478d896ac0ce9839cf1b9356e2f9a63faef129208b3b8"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:80917590:5108BD9288222D16",
+      "raw_sha256": "d04cbd7bf85850929e8178f0fb0ac10e03c80d72281e2a704f58bd9439fc2ccb",
+      "raw_extent": 891,
+      "version": 14,
+      "vertices": 3,
+      "triangles": 1,
+      "vertex_offset": 580,
+      "vertex_extent": 192,
+      "vertex_stride": 64,
+      "vertex_sha256": "ef657d996c5a9834bc549ea62b2191711228acdddf9cbb244e9640cef8a7a7a6",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 781,
+      "index_width": 2,
+      "index_count": 3,
+      "index_extent": 6,
+      "index_sha256": "90c2698921ca9fd02950be353f721888760e33ab5095a21e50f1e4360b6de1a0"
+    },
+    {
+      "package_sha256": "baf9f5787f657fb1c40aaf1738d38d23027306e3b16df08a0940d0f45c0f473c",
+      "tgi": "015A1849:80917593:5108BD9288222D16",
+      "raw_sha256": "7f81bdd30db1745466d2231bccf83a6275cc08811a00cd76fc6f62698e688232",
+      "raw_extent": 1269619,
+      "version": 14,
+      "vertices": 14881,
+      "triangles": 20539,
+      "vertex_offset": 580,
+      "vertex_extent": 952384,
+      "vertex_stride": 64,
+      "vertex_sha256": "9be67aa5cc35af258ce0bbdf4ec5de1c1f803f536077d992942dd4dbda021d97",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 952973,
+      "index_width": 2,
+      "index_count": 61617,
+      "index_extent": 123234,
+      "index_sha256": "bea0d2f5ca5da3e16cb838f6af8204b4c5c9032ea705b41ec45440978dabdea6"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:801DD191:9DD3682B30330DEE",
+      "raw_sha256": "b4c607648187ebb08546c62f7b2dfb740069d24e37fd83ea292c86d358aaab22",
+      "raw_extent": 841323,
+      "version": 14,
+      "vertices": 9510,
+      "triangles": 13047,
+      "vertex_offset": 612,
+      "vertex_extent": 608640,
+      "vertex_stride": 64,
+      "vertex_sha256": "533c88bbee8d125e9422908ebe37cab44cdb8f25ade1d2698251ea98dd77cdae",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 609261,
+      "index_width": 2,
+      "index_count": 39141,
+      "index_extent": 78282,
+      "index_sha256": "6d72bca5001c175971b1e4186a73845e2cd2c5fe26c0ff2f239764676944834e"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:801DD192:9DD3682B30330DEE",
+      "raw_sha256": "4c572ad621f27d6a652cd9c943a5f45e540d7c8d1995ca4c3f05f6e0bbf200e9",
+      "raw_extent": 1026337,
+      "version": 14,
+      "vertices": 11583,
+      "triangles": 15968,
+      "vertex_offset": 612,
+      "vertex_extent": 741312,
+      "vertex_stride": 64,
+      "vertex_sha256": "8e885ec19f884f6942047156bffcca6b8470605b2f2227cfdf789936e0012a92",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 741933,
+      "index_width": 2,
+      "index_count": 47904,
+      "index_extent": 95808,
+      "index_sha256": "3234e981ff6a3c9c09fb3020d1296135b804e991e8a0ddace52e5d0c48b4db19"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:802010E8:9DD3682B30330DEE",
+      "raw_sha256": "7ff88778669eadc671d43eecd577dd819445d20efcfd4dac69288d9ebda5dc89",
+      "raw_extent": 648117,
+      "version": 14,
+      "vertices": 7289,
+      "triangles": 9784,
+      "vertex_offset": 612,
+      "vertex_extent": 466496,
+      "vertex_stride": 64,
+      "vertex_sha256": "c8608e6e04a5f9013eaba470af4619df732c15f33d4c0fbce4e3c116b8f1d28e",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 467117,
+      "index_width": 2,
+      "index_count": 29352,
+      "index_extent": 58704,
+      "index_sha256": "71b63c459e8384c24488ba6103d23215894aa7d2149cc17f7a58dbe37e40e6cf"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:802010EB:9DD3682B30330DEE",
+      "raw_sha256": "a434933a9029a5ed6bb7ba57f4de2b5111e91a029ef2425c81484a229f1e66fc",
+      "raw_extent": 795157,
+      "version": 14,
+      "vertices": 8940,
+      "triangles": 11976,
+      "vertex_offset": 612,
+      "vertex_extent": 572160,
+      "vertex_stride": 64,
+      "vertex_sha256": "0b5b216d47e4a4987f3d430f228ddbb4759c6138ae67ac522e1b70fdf1c756e1",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 572781,
+      "index_width": 2,
+      "index_count": 35928,
+      "index_extent": 71856,
+      "index_sha256": "97de62bdc1a75b516112e3cc15d45840a5ad568f93a7cbcbcdffeb43b3bb2022"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:8022B344:9DD3682B30330DEE",
+      "raw_sha256": "310f203d4e0789626168cf12ea8bce67ebb2685de1c0a5c52924d6bb17677e92",
+      "raw_extent": 435133,
+      "version": 14,
+      "vertices": 4824,
+      "triangles": 5988,
+      "vertex_offset": 612,
+      "vertex_extent": 308736,
+      "vertex_stride": 64,
+      "vertex_sha256": "d14ac1a5c31d2587de606e87b9c6e77eccc1a138ec36d75cf65dc8f5975b3249",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 309357,
+      "index_width": 2,
+      "index_count": 17964,
+      "index_extent": 35928,
+      "index_sha256": "7b288baea4a51ac98e66fc858df93e5b1782e8e5008b677827ea5eba27501726"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:8022B347:9DD3682B30330DEE",
+      "raw_sha256": "8e57c83d8b8ad6e0aae7839d5fce57821db40690ffcd2ea015d55acc27897b02",
+      "raw_extent": 351539,
+      "version": 14,
+      "vertices": 3904,
+      "triangles": 4891,
+      "vertex_offset": 612,
+      "vertex_extent": 249856,
+      "vertex_stride": 64,
+      "vertex_sha256": "f2abc4c76c2133cec693539ecdb9b89244a30d0525a317d34a2eb8b0cedb6198",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 250477,
+      "index_width": 2,
+      "index_count": 14673,
+      "index_extent": 29346,
+      "index_sha256": "62898ed5b9989e91920ec3e30ea6bfd9b25e4d783edcf681e77936827ca585f4"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:80248DDD:9DD3682B30330DEE",
+      "raw_sha256": "dd22b32c96b49182d170d17a7e6b74913240eb433989febe72249eaedef86967",
+      "raw_extent": 252045,
+      "version": 14,
+      "vertices": 2710,
+      "triangles": 2994,
+      "vertex_offset": 612,
+      "vertex_extent": 173440,
+      "vertex_stride": 64,
+      "vertex_sha256": "7b3ee5eb787bc94aa10be8865c702055bf2e3444d55df98cd46620aed72218ee",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 174061,
+      "index_width": 2,
+      "index_count": 8982,
+      "index_extent": 17964,
+      "index_sha256": "8e6429e53f1919c3bbf0027bcac22d5e0dea8b21453ad8884b5cec0a21149d55"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:80248DDE:9DD3682B30330DEE",
+      "raw_sha256": "1da71480c6c23bbcd269983d1b694cf1d2feb395004cb6a081e9e875621450a2",
+      "raw_extent": 205423,
+      "version": 14,
+      "vertices": 2208,
+      "triangles": 2445,
+      "vertex_offset": 612,
+      "vertex_extent": 141312,
+      "vertex_stride": 64,
+      "vertex_sha256": "c012df5c00753545395dd2bf3ea8f15a2f26e8169a1034d6a7928ae3fb9e352a",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 141933,
+      "index_width": 2,
+      "index_count": 7335,
+      "index_extent": 14670,
+      "index_sha256": "60054bcdd156fe4677f5983dab976a2c07152ea2af5d0d373e463d27550076cd"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:80520538:9DD3682B30330DEE",
+      "raw_sha256": "59f8cd74197baf8a5842be666eb38ca83ab55f79b82b7d8187d56956aa6a60bd",
+      "raw_extent": 340247,
+      "version": 14,
+      "vertices": 3772,
+      "triangles": 4681,
+      "vertex_offset": 612,
+      "vertex_extent": 241408,
+      "vertex_stride": 64,
+      "vertex_sha256": "c6c6aaba7e8cfcef2ca17f6d34f579a03243bdd8bf7aba12b1fab985fd36e9c7",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 242029,
+      "index_width": 2,
+      "index_count": 14043,
+      "index_extent": 28086,
+      "index_sha256": "7096e7225d5166b47a9c69a79a30160a83f3f456ebe24c5e4a07f63fcd142c86"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:80520539:9DD3682B30330DEE",
+      "raw_sha256": "25d0b2e0d079a29543bcfcfb909cb80c1aea3137a0f7169ee5e09771bc60bd5c",
+      "raw_extent": 196899,
+      "version": 14,
+      "vertices": 2115,
+      "triangles": 2339,
+      "vertex_offset": 612,
+      "vertex_extent": 135360,
+      "vertex_stride": 64,
+      "vertex_sha256": "6784e8a3e81d945a0213a8327c8f88235b9245afb8b61be9e761971993848a24",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 135981,
+      "index_width": 2,
+      "index_count": 7017,
+      "index_extent": 14034,
+      "index_sha256": "1fc5b0b088f3fa9b467ca704b739ac392170b2d9e93166e4adfba1187316b3df"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:8052053A:9DD3682B30330DEE",
+      "raw_sha256": "6f19ed56c57bf44983ba621482e18417d3134c1f51f197cd2513192186754fd5",
+      "raw_extent": 816057,
+      "version": 14,
+      "vertices": 9199,
+      "triangles": 12484,
+      "vertex_offset": 612,
+      "vertex_extent": 588736,
+      "vertex_stride": 64,
+      "vertex_sha256": "daf44df327d671223abe254b9b5176fbedd84b9f7e27d298fd71c73f6d8e074f",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 589357,
+      "index_width": 2,
+      "index_count": 37452,
+      "index_extent": 74904,
+      "index_sha256": "04d2972f6a7f106645712d31fa9dc09695d66e91ae01251dc9502ecd34bcc53b"
+    },
+    {
+      "package_sha256": "49b4d71386f534769c101f35f306bc4571ad1fa65e46b41d7691656340f57b32",
+      "tgi": "015A1849:8052053B:9DD3682B30330DEE",
+      "raw_sha256": "47060cab7356de288b84c7a60613e1cc78860bdb46f2fa456db17d551c7cd220",
+      "raw_extent": 625729,
+      "version": 14,
+      "vertices": 7027,
+      "triangles": 9362,
+      "vertex_offset": 612,
+      "vertex_extent": 449728,
+      "vertex_stride": 64,
+      "vertex_sha256": "926128fb3d20f84f1d4dcbbc7c3b599124bd35309376397a4e8da8a4ca3ca5fb",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 450349,
+      "index_width": 2,
+      "index_count": 28086,
+      "index_extent": 56172,
+      "index_sha256": "494fd5d65fb43f66d78cf45db940eea1daeeb0d5821794abdeeaa766d6f39519"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:805089F8:9CA8AF5E39B35DFE",
+      "raw_sha256": "1329deedb14a6ae28eb9a552080f9af851e54bdd6981e5840c60d548c95e396a",
+      "raw_extent": 48768,
+      "version": 12,
+      "vertices": 777,
+      "triangles": 506,
+      "vertex_offset": 603,
+      "vertex_extent": 43512,
+      "vertex_stride": 56,
+      "vertex_sha256": "45d16d95efefbda5b0819f2b04acfc5572c034b999f990821dac2c10707690aa",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 44124,
+      "index_width": 2,
+      "index_count": 1518,
+      "index_extent": 3036,
+      "index_sha256": "dde8ede02ac6ccec541c385233ddebf4ad4517af36dc12d4f7cb6a75920a78e8"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:805089F9:9CA8AF5E39B35DFE",
+      "raw_sha256": "def6f837b7d01358668c8d22f232b0d681baae22d532c6ea43d52982977df414",
+      "raw_extent": 106726,
+      "version": 12,
+      "vertices": 1583,
+      "triangles": 1313,
+      "vertex_offset": 603,
+      "vertex_extent": 88648,
+      "vertex_stride": 56,
+      "vertex_sha256": "92a1437e6baead5be730dbaf97039ea431df5af5538b827232f3f1563d42cda7",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 89260,
+      "index_width": 2,
+      "index_count": 3939,
+      "index_extent": 7878,
+      "index_sha256": "053390e6f6fb6e4076735793968f41ac7a567c159d2867c22f20d7f8a92392bb"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:805089FA:9CA8AF5E39B35DFE",
+      "raw_sha256": "ec5763a3e408937970f5008c258ac379154085a1c0527037a07a5bf9871c1107",
+      "raw_extent": 260986,
+      "version": 12,
+      "vertices": 3438,
+      "triangles": 3563,
+      "vertex_offset": 603,
+      "vertex_extent": 192528,
+      "vertex_stride": 56,
+      "vertex_sha256": "1aa6f2186b3f1d5872d8c0f762fe1cd97f925433a17e0ed7af43d5c3142020a4",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 193140,
+      "index_width": 2,
+      "index_count": 10689,
+      "index_extent": 21378,
+      "index_sha256": "7821742dbac23feb40d8f80337b0ecfcec72cb307a86d3526485401214421131"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:805089FB:9CA8AF5E39B35DFE",
+      "raw_sha256": "40d79d84fa5be2b9cc9bc1d56f1137c31ad6e05330f368fa669789fb28c3fea8",
+      "raw_extent": 367270,
+      "version": 12,
+      "vertices": 4453,
+      "triangles": 5107,
+      "vertex_offset": 603,
+      "vertex_extent": 249368,
+      "vertex_stride": 56,
+      "vertex_sha256": "d35ebf5da3e23b3484c1c8d162b85d2026c074811b28affc646739b1735dd477",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          7,
+          3,
+          4
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 249980,
+      "index_width": 2,
+      "index_count": 15321,
+      "index_extent": 30642,
+      "index_sha256": "fe95beecc7db1236ce2ec247e1034838bcccc10f49facaa7097de5ec28197100"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:80A14A18:9CA8AF5E39B35DFE",
+      "raw_sha256": "29a607468c7ec9cf92403e84ddda3d45414905bb4ed6ef80a8874179a9a23d05",
+      "raw_extent": 118123,
+      "version": 12,
+      "vertices": 1485,
+      "triangles": 2550,
+      "vertex_offset": 594,
+      "vertex_extent": 77220,
+      "vertex_stride": 52,
+      "vertex_sha256": "0e46aad65872c3bb966d8efd36ccb2ffb053b5f98dc427d7dbbc4281d99df099",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 77823,
+      "index_width": 2,
+      "index_count": 7650,
+      "index_extent": 15300,
+      "index_sha256": "79398a18a846616970e8dfdca2201dc327d8e2783833e9ac40ab8b062093e4b1"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:80A14A19:9CA8AF5E39B35DFE",
+      "raw_sha256": "77a7cdebbf3362d209dd624e8d5ce0ec54ed9de38b128cb16df2a2a3d7797d9b",
+      "raw_extent": 1019089,
+      "version": 12,
+      "vertices": 12572,
+      "triangles": 15325,
+      "vertex_offset": 594,
+      "vertex_extent": 653744,
+      "vertex_stride": 52,
+      "vertex_sha256": "f73c057fd5de6adbd371b3cee67cfc07f31c0ee537fce09049d9568351b9498b",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 654347,
+      "index_width": 2,
+      "index_count": 45975,
+      "index_extent": 91950,
+      "index_sha256": "19b7e8933a4fd086a0387c0466c5908a0fccae3f078a7173571ff07b88511b4b"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:80A14A1A:9CA8AF5E39B35DFE",
+      "raw_sha256": "1df5cd5c1c2dc2789d3ad0dc72e21cd2fe7bab5adad7fad32a77e449cf6d54c5",
+      "raw_extent": 310137,
+      "version": 12,
+      "vertices": 3988,
+      "triangles": 4545,
+      "vertex_offset": 594,
+      "vertex_extent": 207376,
+      "vertex_stride": 52,
+      "vertex_sha256": "9e4763e60fd86a8c084d07b881a716633c610b624cad6ebf6f277e5f634dd99b",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 207979,
+      "index_width": 2,
+      "index_count": 13635,
+      "index_extent": 27270,
+      "index_sha256": "36f79a939c767d407346ded2a9a1ee18900b1538036a884c713faa3ff6a7330b"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:80A388F0:9CA8AF5E39B35DFE",
+      "raw_sha256": "db3c65e1c7eb64a07305e85d2eb3d2a55561334aa64cff78236212efbb1b9635",
+      "raw_extent": 607321,
+      "version": 12,
+      "vertices": 8548,
+      "triangles": 9203,
+      "vertex_offset": 594,
+      "vertex_extent": 444496,
+      "vertex_stride": 52,
+      "vertex_sha256": "cee51f4b6676063eb83333f3cb72824eec3dce2a8beaee7409d49293ef02130c",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 445099,
+      "index_width": 2,
+      "index_count": 27609,
+      "index_extent": 55218,
+      "index_sha256": "6124a9d8528ebd08c87f03cb693ea8b709333d940dd5534b646e34a0bb6170dc"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:80A388F3:9CA8AF5E39B35DFE",
+      "raw_sha256": "6c9dfecc49decfb841a395eaf456cd11830d4f5c925471b6076377ef7a96530f",
+      "raw_extent": 206219,
+      "version": 12,
+      "vertices": 2929,
+      "triangles": 2944,
+      "vertex_offset": 594,
+      "vertex_extent": 152308,
+      "vertex_stride": 52,
+      "vertex_sha256": "f82a691c299b44bf1184945ffae9263c9ecedd9e32cff4178c5be4cd45b85966",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 152911,
+      "index_width": 2,
+      "index_count": 8832,
+      "index_extent": 17664,
+      "index_sha256": "c057841dd2e2c069b8fd51b0bd0b3f81c5fd59c59140e2808472c4bd9afa859f"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:80A6F56C:9CA8AF5E39B35DFE",
+      "raw_sha256": "f38bf6e0f749cd69c51218bf257a9237909d1700a66cd21ae8e82f0c4c2d0d37",
+      "raw_extent": 78483,
+      "version": 12,
+      "vertices": 1274,
+      "triangles": 1036,
+      "vertex_offset": 594,
+      "vertex_extent": 66248,
+      "vertex_stride": 52,
+      "vertex_sha256": "a7be73cd0d56451efa439a62910c023d7fcae20080c5fb4a284784a0ae30eba5",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 66851,
+      "index_width": 2,
+      "index_count": 3108,
+      "index_extent": 6216,
+      "index_sha256": "249010fee1730568650e36f57f8f579b45a9ba2f796c5854d4fd747092fc8464"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:80A6F56F:9CA8AF5E39B35DFE",
+      "raw_sha256": "fffdb04df6c6873184b69fb6f48f37e8661feb5fe9d7694f92f22e6c69dc053d",
+      "raw_extent": 323663,
+      "version": 12,
+      "vertices": 4986,
+      "triangles": 4830,
+      "vertex_offset": 594,
+      "vertex_extent": 259272,
+      "vertex_stride": 52,
+      "vertex_sha256": "08e7d89c606e09aa7c1a92db190d8786b2872032bb1e19c61f1e8cab91fc4c1c",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 259875,
+      "index_width": 2,
+      "index_count": 14490,
+      "index_extent": 28980,
+      "index_sha256": "6791914d485bb60d3ad87ca9d991b0c5d791dd8bf07353aed2052055c97403e3"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:80A934C5:9CA8AF5E39B35DFE",
+      "raw_sha256": "76c4798e76af2fd28ca4601a7c1f6e9c4146dd8425867bfcdf5ddc4c22f79679",
+      "raw_extent": 38851,
+      "version": 12,
+      "vertices": 661,
+      "triangles": 426,
+      "vertex_offset": 594,
+      "vertex_extent": 34372,
+      "vertex_stride": 52,
+      "vertex_sha256": "9a9d41a78dfc4bf37b758c90bf4e84df2075fc7b946832203805212521f78223",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 34975,
+      "index_width": 2,
+      "index_count": 1278,
+      "index_extent": 2556,
+      "index_sha256": "36e609d9cf886cd8d96644193ebe8e0e08b7acad5b85e5dbc44887a8d4c1b1dd"
+    },
+    {
+      "package_sha256": "df32acf48f56caacca437b57545f16b1c7fe536a88494199d9c95884da2dd75a",
+      "tgi": "015A1849:80A934C6:9CA8AF5E39B35DFE",
+      "raw_sha256": "3c9c04d3bdb478ab5d89ef943955b9f44b22cbeeefe1e693919bb0bf0e20d21e",
+      "raw_extent": 119061,
+      "version": 12,
+      "vertices": 1981,
+      "triangles": 1509,
+      "vertex_offset": 594,
+      "vertex_extent": 103012,
+      "vertex_stride": 52,
+      "vertex_sha256": "d7a849847d4095ab41da1f7ae2716ec9cc375540eacf19334faa32ad4e76db0e",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 103615,
+      "index_width": 2,
+      "index_count": 4527,
+      "index_extent": 9054,
+      "index_sha256": "bffbd27c37cc69f3d494e10b876079a39c2ebe48e4221fac15103865032b417a"
+    },
+    {
+      "package_sha256": "3859fb07b26835c1b834d858773efd8e3ffa45604a235989dcd3b3f2d13d448c",
+      "tgi": "015A1849:8027D924:D057515F1030310E",
+      "raw_sha256": "cebebb34ec8cbb1bd4df4ce510d3269ffcba01248c18169bc8f1aa8bd23704a0",
+      "raw_extent": 42595,
+      "version": 14,
+      "vertices": 604,
+      "triangles": 908,
+      "vertex_offset": 594,
+      "vertex_extent": 31408,
+      "vertex_stride": 52,
+      "vertex_sha256": "8cfdbc497f2361ec06bc31f5ee8bcc9eafdaae8250fa9c06db7ca41d10371934",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 32011,
+      "index_width": 2,
+      "index_count": 2724,
+      "index_extent": 5448,
+      "index_sha256": "fd1cf13c2dce0a27c3a1d7f153123e7f1733bd465fc65caca71a6ee34e79ab94"
+    },
+    {
+      "package_sha256": "3859fb07b26835c1b834d858773efd8e3ffa45604a235989dcd3b3f2d13d448c",
+      "tgi": "015A1849:8027D925:D057515F1030310E",
+      "raw_sha256": "8c6c9d6dacd3efffc338bca0d412f98617f8a2d76e957dd1e827e680774156d2",
+      "raw_extent": 42591,
+      "version": 14,
+      "vertices": 604,
+      "triangles": 908,
+      "vertex_offset": 594,
+      "vertex_extent": 31408,
+      "vertex_stride": 52,
+      "vertex_sha256": "8cfdbc497f2361ec06bc31f5ee8bcc9eafdaae8250fa9c06db7ca41d10371934",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 32011,
+      "index_width": 2,
+      "index_count": 2724,
+      "index_extent": 5448,
+      "index_sha256": "fd1cf13c2dce0a27c3a1d7f153123e7f1733bd465fc65caca71a6ee34e79ab94"
+    },
+    {
+      "package_sha256": "3859fb07b26835c1b834d858773efd8e3ffa45604a235989dcd3b3f2d13d448c",
+      "tgi": "015A1849:8027D926:D057515F1030310E",
+      "raw_sha256": "a32f41032a5b653443dfc975f64171d46e44754d6c84bae0381db207b511614f",
+      "raw_extent": 42591,
+      "version": 14,
+      "vertices": 604,
+      "triangles": 908,
+      "vertex_offset": 594,
+      "vertex_extent": 31408,
+      "vertex_stride": 52,
+      "vertex_sha256": "8cfdbc497f2361ec06bc31f5ee8bcc9eafdaae8250fa9c06db7ca41d10371934",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 32011,
+      "index_width": 2,
+      "index_count": 2724,
+      "index_extent": 5448,
+      "index_sha256": "fd1cf13c2dce0a27c3a1d7f153123e7f1733bd465fc65caca71a6ee34e79ab94"
+    },
+    {
+      "package_sha256": "3859fb07b26835c1b834d858773efd8e3ffa45604a235989dcd3b3f2d13d448c",
+      "tgi": "015A1849:8027D927:D057515F1030310E",
+      "raw_sha256": "9dc3c8d057b3e1ddf7f7c02452483330b223a58c8059149438b26fc65203c8c0",
+      "raw_extent": 42591,
+      "version": 14,
+      "vertices": 604,
+      "triangles": 908,
+      "vertex_offset": 594,
+      "vertex_extent": 31408,
+      "vertex_stride": 52,
+      "vertex_sha256": "8cfdbc497f2361ec06bc31f5ee8bcc9eafdaae8250fa9c06db7ca41d10371934",
+      "layout": [
+        [
+          1,
+          1,
+          12
+        ],
+        [
+          2,
+          1,
+          12
+        ],
+        [
+          3,
+          1,
+          8
+        ],
+        [
+          4,
+          2,
+          4
+        ],
+        [
+          5,
+          2,
+          4
+        ],
+        [
+          6,
+          1,
+          12
+        ]
+      ],
+      "index_offset": 32011,
+      "index_width": 2,
+      "index_count": 2724,
+      "index_extent": 5448,
+      "index_sha256": "fd1cf13c2dce0a27c3a1d7f153123e7f1733bd465fc65caca71a6ee34e79ab94"
+    }
+  ],
+  "probe_binary_sha256": "eb14839296a033d9f623ca05faa6b8ccd789ece930c4ff3070002be3a848a56f",
+  "probe_binary_bytes": 177664,
+  "historical_corpus_sha256": "a5b7ea0459bd0856bffd1eb1c233417ea71629b62790601a7eb766aee83cc1e1",
+  "historical_corpus_bytes": 689139,
+  "exact_position_records": 198865,
+  "exact_index_records": 694065,
+  "exact_skin_records": 198865,
+  "source_packages_unchanged": true,
+  "raw_asset_files_written": false
+}

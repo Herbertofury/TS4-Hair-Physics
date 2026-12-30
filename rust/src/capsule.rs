@@ -360,6 +360,24 @@ pub fn project_guide(previous:&[Vec3],candidate:&mut[Vec3],capsules:&[Capsule],
     unreachable!("bounded certification loop returns")
 }
 
+/// Final-pose contact geometry uses the very same robust f64 closest-pair
+/// kernel as the continuous certification, not a second capsule approximation.
+#[derive(Clone, Copy)]
+pub(crate) struct CurrentContactGeometry {
+    pub guide_t: f64,
+    pub capsule_t: f64,
+    pub distance: f64,
+    pub normal: Option<[f64;3]>,
+}
+
+pub(crate) fn current_contact_geometry(p:Vec3,q:Vec3,c:&Capsule)->CurrentContactGeometry {
+    let hit=closest(D3::from(p),D3::from(q),D3::from(c.current_a),D3::from(c.current_b));
+    CurrentContactGeometry {
+        guide_t:hit.guide_t,capsule_t:hit._capsule_t,distance:hit.dist,
+        normal:hit.delta.normalized().map(|n|[n.x,n.y,n.z]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

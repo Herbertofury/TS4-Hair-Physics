@@ -1,0 +1,56 @@
+{
+  "name": "ReShade",
+  "tag": "v6.9.1",
+  "commit": "564c6c1b0c5fe5861ce3adc3ce8573ef9ecd492a",
+  "api": 21,
+  "repository": "https://github.com/crosire/reshade",
+  "include": "https://github.com/crosire/reshade/tree/564c6c1b0c5fe5861ce3adc3ce8573ef9ecd492a/include",
+  "license": "BSD-3-Clause, vendored LICENSE.md",
+  "files": [
+    {
+      "file": "LICENSE.md",
+      "bytes": 1481,
+      "sha256": "237DED5B8344F820113EFAB1E65E91E1F159D9202C5B4856606A0590D3FFDAB0"
+    },
+    {
+      "file": "reshade_api_device.hpp",
+      "bytes": 89413,
+      "sha256": "41D5E2F819C033144C3ABD1B241D932781F0081A3442E4B9EF1F501B8CA1C87A"
+    },
+    {
+      "file": "reshade_api_format.hpp",
+      "bytes": 17688,
+      "sha256": "5CDCE0D4B1C7B96AD95E6C2A8EBAAF8A58ED9F115E7844F4BEF0A7402C446360"
+    },
+    {
+      "file": "reshade_api_pipeline.hpp",
+      "bytes": 49569,
+      "sha256": "2FECFF385CA73CB7CFF26A2E4D646CD837E0EB9BCC4993880154CC80CD673ED8"
+    },
+    {
+      "file": "reshade_api_resource.hpp",
+      "bytes": 28479,
+      "sha256": "945125C3545BF44BEC1FA0D5B4F09E36B9546B1E74DCC47E692002718C7DF9AC"
+    },
+    {
+      "file": "reshade_api.hpp",
+      "bytes": 58057,
+      "sha256": "DEB83404A17A1749E87A2383BA463999F156E18DD01C25AB20F70120CB2AF265"
+    },
+    {
+      "file": "reshade_events.hpp",
+      "bytes": 125344,
+      "sha256": "99FE7C70D254E99D826A3D04DF9BAB3DA040D9403C7CBB038C0B884FCF471198"
+    },
+    {
+      "file": "reshade_overlay.hpp",
+      "bytes": 96860,
+      "sha256": "F1406BFDE57BC2C6D17EC859C480A4BE4E1723E76ABEFEAFA9064F1B92DE53CB"
+    },
+    {
+      "file": "reshade.hpp",
+      "bytes": 19480,
+      "sha256": "0FEDC0E39460628D7DEBA6E6AEC5FF684946BEE9499A5D6F4A36B30EBA902E7A"
+    }
+  ]
+}

@@ -105,6 +105,9 @@ pub fn schedule_step(priority:Priority, previous:HairIdentity, expected:HairIden
 pub struct CompletedFrame {
     pub key: HairIdentity,
     pub tick:u64,
+    pub pose_generation:u64,
+    pub topology_generation:u64,
+    pub collider_generation:u64,
     pub positions:Box<[Vec3]>,
 }
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
@@ -121,7 +124,7 @@ pub struct FrameMailbox { latest:Mutex<Option<Arc<CompletedFrame>>> }
 impl FrameMailbox {
     pub fn new()->Self {Self::default()}
     pub fn publish_worker(&self, expected:HairIdentity, frame:Arc<CompletedFrame>)->PublishResult{
-        if frame.key!=expected || frame.positions.is_empty() || frame.positions.len()>250_000 ||
+        if frame.key!=expected || frame.pose_generation==0 || frame.topology_generation==0 || frame.collider_generation==0 || frame.positions.is_empty() || frame.positions.len()>250_000 ||
             !frame.positions.iter().all(|v| v.finite() && v.x.abs()<=1e6 && v.y.abs()<=1e6 && v.z.abs()<=1e6)
         {return PublishResult::Invalid;}
         let mut lock=match self.latest.lock(){Ok(v)=>v,Err(_)=>return PublishResult::Poisoned};
@@ -163,7 +166,7 @@ impl FrameMailbox {
 mod tests {
     use super::*;
     fn key(sim:u64)->HairIdentity{HairIdentity{sim,mesh:1,rig:2,material:3,outfit:4,occult_form:5,lot_generation:6,device_generation:7,instance_generation:8,lod:0}}
-    fn frame(k:HairIdentity,tick:u64)->Arc<CompletedFrame>{Arc::new(CompletedFrame{key:k,tick,positions:vec![Vec3::new(0.,0.,0.),Vec3::new(0.,0.,0.1)].into_boxed_slice()})}
+    fn frame(k:HairIdentity,tick:u64)->Arc<CompletedFrame>{Arc::new(CompletedFrame{key:k,tick,pose_generation:1,topology_generation:1,collider_generation:1,positions:vec![Vec3::new(0.,0.,0.),Vec3::new(0.,0.,0.1)].into_boxed_slice()})}
     #[test] fn age_and_short_hair_semantic(){
         for age in [LifeStage::Infant,LifeStage::Toddler,LifeStage::Pet,LifeStage::Elder] {
             assert_eq!(eligibility(age,HairSemantic::SeparateVerified,true,StyleKind::Short,true),Eligibility::Candidate);
