@@ -48,6 +48,7 @@ pub struct PosedInstance {
     draw: DrawIdentity,
     layout: GuideLayout,
     source_vertices: Box<[Vec3]>,
+    follower_links: Box<[usize]>,
     triangles: Vec<[u32; 3]>,
     guides: Vec<DrivenGuide>,
     previous: Vec<Vec3>,
@@ -69,6 +70,120 @@ fn key(d: DrawIdentity) -> PoseKey {
 }
 fn bounded(v: Vec3) -> bool {
     v.finite() && v.x.abs().max(v.y.abs()).max(v.z.abs()) <= 1e6
+}
+
+/// Exact copies of one bound follower (e.g. UV cuts) must receive the
+/// same correction. Never join vertices by distance or positions alone.
+fn follower_links(vertices: &[Vec3], bindings: &[crate::deform::VertexBinding]) -> Box<[usize]> {
+    let mut next: Vec<_> = (0..vertices.len()).collect();
+    let mut first = std::collections::BTreeMap::new();
+    let bits = |x: f32| if x == 0. { 0 } else { x.to_bits() };
+    for (i, (&p, b)) in vertices.iter().zip(bindings).enumerate() {
+        if b.rigid || b.mobility == 0. {
+            continue;
+        }
+        let key = (
+            [p.x, p.y, p.z].map(bits),
+            b.guide_a,
+            b.guide_b,
+            bits(b.blend),
+            bits(b.mobility),
+        );
+        let j = *first.entry(key).or_insert(i);
+        next.swap(i, j);
+    }
+    next.into_boxed_slice()
+}
+
+/// A thin triangle can invert between otherwise valid neighboring guide
+/// samples. Constrain the signed projected area in the native tangent
+/// plane, before any mesh contact certification. The inverse masses here
+/// are the actual authored mobility values. No pinned follower can move.
+fn preserve_winding(
+    native: &[Vec3],
+    out: &mut [Vec3],
+    triangles: &[[u32; 3]],
+    bindings: &[crate::deform::VertexBinding],
+    links: &[usize],
+    max_displacement: f32,
+) -> Result<bool, FrameError> {
+    let reject = FrameError::Deform(DeformResult::NativeOutOfBounds);
+    let mut changed = false;
+    for pass in 0..=8 {
+        let mut pending = false;
+        let mut valid = true;
+        for &tri in triangles {
+            let [a, b, c] = tri.map(|i| i as usize);
+            let old = (native[b] - native[a]).cross(native[c] - native[a]);
+            let new = (out[b] - out[a]).cross(out[c] - out[a]);
+            if old == new {
+                continue;
+            }
+            let area2 = old.dot(old);
+            let signed = old.dot(new);
+            valid &= signed > 0.;
+            if !area2.is_finite() || area2 <= 0. || !signed.is_finite() {
+                return Err(reject);
+            }
+            // Smoothly resist collapse before the winding reaches zero.
+            // The final pass only verifies the unchanged packet criterion.
+            if pass == 8 {
+                if signed <= 0. {
+                    return Err(reject);
+                }
+                continue;
+            }
+            let target = 0.25 * area2;
+            if signed >= target {
+                continue;
+            }
+            let ids = [a, b, c];
+            let grad = [
+                (out[b] - out[c]).cross(old),
+                (out[c] - out[a]).cross(old),
+                (out[a] - out[b]).cross(old),
+            ];
+            let mass = ids.map(|i| {
+                if bindings[i].rigid {
+                    0.
+                } else {
+                    bindings[i].mobility
+                }
+            });
+            let denom = (0..3).map(|k| mass[k] * grad[k].dot(grad[k])).sum::<f32>();
+            if !denom.is_finite() || denom <= 0. {
+                return Err(reject);
+            }
+            let scale = (target - signed) / denom;
+            for k in 0..3 {
+                if mass[k] == 0. {
+                    continue;
+                }
+                let offset = grad[k] * (scale * mass[k]);
+                let mut v = ids[k];
+                loop {
+                    let next = out[v] + offset;
+                    if !bounded(next) || (next - native[v]).length() > max_displacement {
+                        return Err(reject);
+                    }
+                    pending |= next != out[v];
+                    out[v] = next;
+                    v = links[v];
+                    if v == ids[k] {
+                        break;
+                    }
+                }
+            }
+        }
+        changed |= pending;
+        if !pending {
+            if !valid {
+                return Err(reject);
+            }
+            break;
+        }
+    }
+    Ok(changed)
 }
 
 impl PosedInstance {
@@ -134,6 +249,7 @@ impl PosedInstance {
         };
         Ok(Self {
             draw,
+            follower_links: follower_links(vertices,&layout.vertex_bindings),
             layout,
             source_vertices: vertices.into(),
             triangles,
@@ -360,6 +476,23 @@ impl PosedInstance {
             DeformResult::Applied { changed_vertices } => changed_vertices,
             error => return Err(FrameError::Deform(error)),
         };
+        let changed = if preserve_winding(
+            input.vertices,
+            &mut frame.positions,
+            &self.triangles,
+            &self.layout.vertex_bindings,
+            &self.follower_links,
+            input.max_displacement,
+        )? {
+            frame
+                .positions
+                .iter()
+                .zip(input.vertices)
+                .filter(|(p, q)| p != q)
+                .count()
+        } else {
+            changed
+        };
         let report = if surfaces.is_empty() {
             certify_mesh_contact(
                 d,
@@ -572,6 +705,64 @@ pub(crate) mod fixture {
 mod tests {
     use super::fixture::Fixture;
     use super::*;
+    #[test]
+    fn thin_follower_faces_keep_orientation_seam_and_anchors() {
+        let v = Vec3::new;
+        let native = [
+            v(-0.03, 0., 0.),
+            v(0.03, 0., 0.),
+            v(0., 0.001, 0.),
+            v(0., 0.001, 0.),
+        ];
+        let anchor = crate::deform::VertexBinding {
+            guide_a: 0,
+            guide_b: 0,
+            blend: 0.,
+            mobility: 0.,
+            rigid: true,
+        };
+        let free = crate::deform::VertexBinding {
+            guide_a: 0,
+            guide_b: 1,
+            blend: 1.,
+            mobility: 1.,
+            rigid: false,
+        };
+        let bindings = [anchor, anchor, free, free];
+        let links = follower_links(&native, &bindings);
+        let triangles = [[0, 1, 2], [2, 1, 0]];
+        let folded = [
+            native[0],
+            native[1],
+            v(0., -0.002, 0.001),
+            v(0., -0.002, 0.001),
+        ];
+        let mut out = folded;
+        assert!(preserve_winding(&native, &mut out, &triangles, &bindings, &links, 0.01).unwrap());
+        assert_eq!(out[..2], native[..2]);
+        assert_eq!(out[2], out[3]);
+        assert!(out[2].y > 0.);
+        assert_eq!(out[2].z, folded[2].z);
+        assert_eq!(triangles, [[0, 1, 2], [2, 1, 0]]);
+        assert!(preserve_winding(
+            &native,
+            &mut folded.clone(),
+            &triangles,
+            &[anchor; 4],
+            &links,
+            0.01
+        )
+        .is_err());
+        assert!(preserve_winding(
+            &native,
+            &mut folded.clone(),
+            &triangles,
+            &bindings,
+            &links,
+            0.0001
+        )
+        .is_err());
+    }
     #[test]
     fn certified_guides_reach_owned_mailbox_with_exact_pins_and_rollback() {
         let f = Fixture::new();

@@ -23,6 +23,13 @@ int main(){
     ComPtr<ID3D11DeviceContext> a,b;
     CHECK(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&d,nullptr,&a)));
     CHECK(SUCCEEDED(d->CreateDeferredContext(0,&b)));
+#ifdef THP_HISTORY
+    ComPtr<ID3D11Buffer> ring;
+    D3D11_BUFFER_DESC prior{};
+    prior.ByteWidth=65536;prior.Usage=D3D11_USAGE_DYNAMIC;
+    prior.BindFlags=D3D11_BIND_CONSTANT_BUFFER;prior.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    CHECK(SUCCEEDED(d->CreateBuffer(&prior,nullptr,&ring)));
+#endif
     auto started=thp_dx11_start_v1(log.c_str());
     if(!started){
         std::ifstream f(log);
@@ -138,9 +145,7 @@ int main(){
 #ifdef THP_HISTORY
     // Detached test only. Give the history worker a service interval to
     // prepare owned resources, then use a fresh real deferred command list.
-    ComPtr<ID3D11Buffer> ring;
-    dyn.ByteWidth=65536;
-    CHECK(SUCCEEDED(d->CreateBuffer(&dyn,nullptr,&ring)));
+    // The ring was already alive before the observer attached.
     for(unsigned pass=0;pass<3;++pass){
         b->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         b->IASetInputLayout(layout.Get());
@@ -170,6 +175,8 @@ int main(){
     for(std::string line;std::getline(f,line);){std::puts(line.c_str());text+=line;}
 #ifdef THP_HISTORY
     CHECK(text.find("THP_HISTORY_READY")!=std::string::npos);
+    CHECK(text.find("cb_created=0 retained_map=")!=std::string::npos);
+    CHECK(text.find("retained_map=0 ")==std::string::npos);
     CHECK(text.find("THP_HISTORY ordinal=")!=std::string::npos);
     CHECK(text.find("cb_sha=496d96796059ec6e4bd9860e286812bcd11e1cffc23b8eeb4cc0b6b60b612aaa")!=std::string::npos);
     CHECK(text.find("THP_HISTORY_STATUS queued=1 executed=1 collected=1")!=std::string::npos);

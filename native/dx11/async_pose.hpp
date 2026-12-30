@@ -32,6 +32,7 @@ struct Source {
     u32 index_count{},index_width{},morph_stride{};
     u32 shader_size{},cas_layout{};
     char shader_digest[65]{};
+    u64 map_scope{};
 
 };
 struct HistoricalPose {

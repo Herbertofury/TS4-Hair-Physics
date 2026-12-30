@@ -183,14 +183,18 @@ struct Context {
     u64 captured{};
 #ifdef THP_HISTORY
     // Retain only current binding references, never mapped source pointers.
-    B *bound[6]{};
+    B *bound[7]{};
+    // A successful map starts a new recording-local reference interval,
+    // including rings created before script startup. This token intentionally
+    // has a separate namespace from creation, draw and actor generations.
+    u64 ring_map{};
     void retain(unsigned i,B *b){
         if(bound[i]==b)return;
         if(b)ID3D11Buffer_AddRef(b);
         if(bound[i])ID3D11Buffer_Release(bound[i]);
         bound[i]=b;
     }
-    void release(){for(unsigned i=0;i<6;++i)retain(i,nullptr);}
+    void release(){ring_map=0;for(unsigned i=0;i<7;++i)retain(i,nullptr);}
 #else
     void retain(unsigned,B*){}
     void release(){}
@@ -219,6 +223,15 @@ void remember(B *buf,const D3D11_BUFFER_DESC &desc,const void *data,u32 kind,C *
     Buffer b{key,seq++,0,desc.ByteWidth,desc.BindFlags,UINT(desc.Usage),kind,{}};
     b.owner=reinterpret_cast<u64>(ctx);
     b.lifetime=kind==1?b.generation:buffers.get(key).lifetime;
+#ifdef THP_HISTORY
+    if(kind==4 && desc.BindFlags==D3D11_BIND_CONSTANT_BUFFER && desc.ByteWidth==65536 &&
+       (mode==D3D11_MAP_WRITE_DISCARD || mode==D3D11_MAP_WRITE_NO_OVERWRITE)){
+        if(auto *s=state(ctx)){
+            s->retain(6,buf);
+            s->ring_map=b.generation;
+        }
+    }
+#endif
     b.mode=mode;
     b.left=left;b.right=right?right:b.size;
     if(data && !left && b.right==b.size && b.size<=max_upload) {
@@ -349,6 +362,8 @@ void draw(C *ctx,u32 count,u32 instances,u32 first,int base,u32 start){
         std::memcpy(r.shader_digest,vs.hash.text,sizeof(r.shader_digest));
         r.batch=s->batch;r.ordinal=number;r.draw=seq++;
         r.creation=s->cb.lifetime;r.revision=cb.generation;
+        if(s->bound[6]==s->bound[0] && s->ring_map==cb.generation &&
+           cb.generation<cb.unmap && cb.unmap<s->cb.serial)r.map_scope=s->ring_map;
         r.mapped=cb.generation;r.unmapped=cb.unmap;r.bound=s->cb.serial;
         r.first=UINT(s->cb.offset/16);r.count=UINT(s->cb.length/16);r.shader=vs.ref;r.mode=cb.mode;
         r.index_count=count;r.index_width=s->width;r.morph_stride=s->morph_stride;r.cb=s->cb.id;
@@ -482,6 +497,8 @@ template<int Lane> struct Call {
                 lists.put({reinterpret_cast<u64>(*list),s->batch,s->sampled,s->events,s->captured});
             }
 #ifdef THP_HISTORY
+            s->retain(6,nullptr);
+            s->ring_map=0;
             if(s->captured)ts4hp::capture::seal(ctx,s->batch,SUCCEEDED(hr)&&list?*list:nullptr);
 #endif
             s->captured=0;

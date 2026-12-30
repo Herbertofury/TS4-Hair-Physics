@@ -11,6 +11,7 @@ struct Request {
     char shader_digest[65]{};
     u64 cb{};
     Part ib{},vb{},morph{},cb1{},cb4{};
+    u64 map_scope{};
 };
 // All graphics calls occur on the invoking command lane. The worker owns
 // provisioning, digesting and logging only.

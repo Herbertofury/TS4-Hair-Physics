@@ -1,5 +1,6 @@
 #include <cstring>
 #include "../skin_identity.hpp"
+#include "../pose_parts.hpp"
 #include "../sample_window.hpp"
 #include "../async_pose.hpp"
 #include "../history_bridge.hpp"
@@ -42,6 +43,38 @@ int main(){
         TEST(!skin_pattern(v,72,b,16,len)&&!len);
         TEST(!skin_pattern(v,71,b,16,len)&&!len);
         TEST(!skin_pattern(v,72,b,15,len)&&!len);
+    }
+    {
+        using namespace ts4hp::capture;
+        PartWindow parts;
+        PartPose a,b,c;
+        float block[768]{};
+        block[0]=block[5]=block[10]=block[15]=1;
+        auto bytes=reinterpret_cast<const unsigned char*>(block);
+        // Two distinct matrices plus a duplicate. Ignore padding and
+        // renumbered palette slots across visible and shadow draws.
+        block[32]=1;block[44]=2;block[56]=1;
+        TEST(a.load(bytes,sizeof(block),992,7)&&a.distinct==2);
+        block[16]=2;block[28]=1;block[32]=0;
+        TEST(b.load(bytes,sizeof(block),931,3)&&b.distinct==2);
+        TEST(a.common(b)==2);
+        TEST(!parts.observe(&a,1,100,a).peer);
+        TEST(!parts.observe(&b,1,101,b).peer);
+        TEST(!parts.observe(&a,2,102,b).peer);
+        auto pair=parts.observe(&a,1,103,b);
+        TEST(pair.peer==100&&pair.common==2&&pair.ties==1);
+        auto ambiguous=parts.observe(&a,1,104,a);
+        TEST(!ambiguous.peer&&ambiguous.ties==2);
+        block[3]=0.0001f;
+        TEST(c.load(bytes,sizeof(block),931,3)&&!a.common(c));
+        TEST(!parts.observe(&a,1,105,c).equal_world);
+        block[3]=-0.f;block[16]=5;
+        TEST(c.load(bytes,sizeof(block),931,3)&&a.common(c)==1);
+        block[16]=NAN;
+        TEST(!c.load(bytes,sizeof(block),931,3)&&!c.distinct);
+        TEST(!c.load(bytes,sizeof(block),658,3));
+        TEST(!c.load(bytes,3040,931,3));
+        TEST(!c.load(bytes,sizeof(block),931,1ull<<60));
     }
     ts4hp::capture::SampleWindow sampling;
     unsigned first=0,second=0;

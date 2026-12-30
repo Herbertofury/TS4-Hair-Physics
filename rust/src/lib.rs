@@ -31,3 +31,5 @@ pub mod ownership;
 pub mod tie;
 pub mod strands;
 pub mod seams;
+#[cfg(test)]
+pub mod mesh_motion_test;

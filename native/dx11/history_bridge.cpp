@@ -2,6 +2,7 @@
 #include "async_pose.hpp"
 #include "sample_window.hpp"
 #include "skin_identity.hpp"
+#include "pose_parts.hpp"
 #include "influence_stats.hpp"
 #include <bcrypt.h>
 #include <cstdio>
@@ -72,6 +73,7 @@ bool record(void *context,const Request &r) noexcept {
     if(!window.due(time,r.ib.address,r.vb.address,r.index_count,r.shader))return false;
     Source proof{l->domain,time,r.batch,r.draw,r.creation,r.revision,r.mapped,r.unmapped,r.bound,
         0,r.first,r.count,r.shader,static_cast<D3D11_MAP>(r.mode),0,r.ordinal,r.index_count,r.index_width,r.morph_stride};
+    proof.map_scope=r.map_scope;
     proof.shader_size=r.shader_size;
     proof.cas_layout=r.cas_layout;
     std::memcpy(proof.shader_digest,r.shader_digest,sizeof(proof.shader_digest));
@@ -120,6 +122,11 @@ void service(void(*log)(const char*),bool stopping) noexcept {
             const auto &r=l.result;
             const auto &s=r.source;
             if(fingerprint(r,*l.data,d)){
+                char reference[256]{};
+                std::snprintf(reference,sizeof(reference),
+                    "THP_SCOPE ordinal=%llu batch=%llu exec=%llu cb_created=%llu retained_map=%llu current=0",
+                    s.ordinal,s.batch,r.execution,s.buffer_generation,s.map_scope);
+                log(reference);
                 size_t length=0;
                 Digests::Digest weights{};
                 const bool exact=s.cas_layout && skin_pattern(l.data->vertices.data(),r.vertex_bytes,
@@ -148,6 +155,25 @@ void service(void(*log)(const char*),bool stopping) noexcept {
                         "THP_POSE ordinal=%llu batch=%llu exec=%llu rc=%u vs=%u vertices=%u palette=%llx digest=%llx current=0",
                         s.ordinal,s.batch,r.execution,code,result.stage,result.vertex_count,result.used_palette,result.digest);
                     log(line);
+                    PartPose pose;
+                    if(!code && exact && pose.load(p.constants.data(),Payload::cb_size,result.stage,result.used_palette)){
+                        // Keep only compact diagnostics across sparse sampling
+                        // windows. Never export the original pose or source data.
+                        auto digest=[](void *v,ULONG bytes){
+                            Digests::Digest out{};
+                            if(BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,
+                               static_cast<PUCHAR>(v),bytes,out.data(),32)<0)out={};
+                            return Hex(out);
+                        };
+                        const auto world=digest(pose.world.data(),48);
+                        const auto joints=digest(pose.bones.data(),48*pose.distinct);
+                        static PartWindow parts;
+                        const auto links=parts.observe(l.device.Get(),s.frame,s.ordinal,pose);
+                        std::snprintf(line,sizeof(line),
+                            "THP_PART ordinal=%llu bucket=%llu transforms=%u same_world=%u peer=%llu shared=%u ties=%u world=%s joints=%s current=0 identity_unqualified=1",
+                            s.ordinal,s.frame,pose.distinct,links.equal_world,links.peer,links.common,links.ties,world.text,joints.text);
+                        log(line);
+                    }
                 }
 #endif
                 std::snprintf(line,sizeof(line),

@@ -27,6 +27,33 @@ pub enum Error {
 struct Accum {
     before: Vec3,
     after: Vec3,
+    first_edge: [u32; 2],
+    count: u32,
+    opposite_pair: bool,
+}
+impl Accum {
+    fn include(&mut self, edge: [u32; 2], before: Vec3, after: Vec3) {
+        if self.count == 0 {
+            self.first_edge = edge;
+        }
+        self.opposite_pair = self.count == 1 && self.first_edge == [edge[1], edge[0]];
+        self.count += 1;
+        self.before += before;
+        self.after += after;
+    }
+
+    // Exactly two opposite windings of the same indexed face describe
+    // one unoriented plane. Their signed sum is zero (or roundoff). Use
+    // the same canonical winding in both poses. Reversing BOTH normals
+    // leaves their dot and cross products, hence the rotation, unchanged.
+    fn planes(self, i: usize, native: &[Vec3], solved: &[Vec3]) -> (Vec3, Vec3) {
+        if !self.opposite_pair {
+            return (self.before, self.after);
+        }
+        let [a, b] = self.first_edge.map(|v| v as usize);
+        let area = |x: &[Vec3]| (x[a.min(b)] - x[i]).cross(x[a.max(b)] - x[i]);
+        (area(native), area(solved))
+    }
 }
 pub struct Scratch {
     sums: Vec<Accum>,
@@ -104,10 +131,9 @@ impl Scratch {
             if old != new && (old.dot(new) <= 0. || !new.finite()) {
                 return Err(Error::Degenerate);
             }
-            for i in [a, b, c] {
-                self.sums[i].before += old;
-                self.sums[i].after += new;
-            }
+            self.sums[a].include([tri[1], tri[2]], old, new);
+            self.sums[b].include([tri[2], tri[0]], old, new);
+            self.sums[c].include([tri[0], tri[1]], old, new);
         }
         for (i, row) in self.changes.iter_mut().enumerate() {
             let normal = normals[i];
@@ -126,12 +152,12 @@ impl Scratch {
                 }
                 continue;
             }
-            let s = self.sums[i];
-            if s.before == s.after {
+            let (before, after) = self.sums[i].planes(i, native, out);
+            if before == after {
                 continue;
             }
-            let a = unit(s.before)?;
-            let b = unit(s.after)?;
+            let a = unit(before)?;
+            let b = unit(after)?;
             let axis = a.cross(b);
             let den = 1. + a.dot(b);
             if den <= 1e-5 {
@@ -309,6 +335,33 @@ impl Packet<'_> {
 mod tests {
     use super::*;
     use crate::instance::fixture::Fixture;
+    #[test]
+    fn opposite_indexed_pair_transports_the_plane_without_normal_cancellation() {
+        let native = [Vec3::ZERO, Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.)];
+        let solved = [native[0], native[1], Vec3::new(0., 1., 1.)];
+        let old = Vec3::new(0., 0., 1.);
+        let new = Vec3::new(0., -1., 1.);
+        let mut sum = Accum::default();
+        sum.include([1, 2], old, new);
+        sum.include([2, 1], old * (-1.), new * (-1.));
+        assert_eq!(sum.before, Vec3::ZERO);
+        let (a, b) = sum.planes(0, &native, &solved);
+        assert_eq!(a, old);
+        assert_eq!(b, new);
+        let (u, v) = (unit(a).unwrap(), unit(b).unwrap());
+        let d = rotate(u, u.cross(v), 1. + u.dot(v)).unwrap();
+        assert!((u + Vec3::new(d[0], d[1], d[2]) - v).length() < 1e-6);
+        // A third incident face must restore ordinary area-weighted behavior.
+        sum.include([2, 3], new, old);
+        assert_eq!(sum.planes(0, &native, &solved), (new, old));
+        let mut unrelated = Accum::default();
+        unrelated.include([1, 2], old, new);
+        unrelated.include([4, 3], old * (-1.), new * (-1.));
+        assert!(matches!(
+            unit(unrelated.planes(0, &native, &solved).0),
+            Err(Error::Degenerate)
+        ));
+    }
     #[derive(Default)]
     struct Calls {
         n: usize,
