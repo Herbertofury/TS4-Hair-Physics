@@ -702,6 +702,14 @@ fn verify(s: &Scene, b: &mut Budget) -> R<Witness> {
         }));
     }
     witness.constants = pins.into_boxed_slice();
+    witness.origin = Some([
+        sources[selected.a.source as usize]
+            .asset
+            .profile
+            .semantic_qualification_sha256,
+        s.game_sha256,
+        s.content_sha256,
+    ]);
     Ok(witness)
 }
 // Bound retained bridge state to a single frame. A frame label cannot be
@@ -1131,6 +1139,14 @@ mod tests {
             let handle = prepare(s);
             assert!(!handle.is_null());
             assert!(prepare(s).is_null());
+            use crate::render_witness::thp_render_witness_origin_v1 as origin;
+            let expected = [src.casp.pin, s.game_sha256, s.content_sha256];
+            assert_eq!(unsafe { origin(handle, &expected) }, 1);
+            for i in 0..3 {
+                let mut stale = expected;
+                stale[i][0] ^= 1;
+                assert_eq!(unsafe { origin(handle, &stale) }, 0);
+            }
             use crate::render_witness::thp_render_witness_buffer_v1 as check;
             for p in o.passes {
                 for (slot, id, len) in [(0, 31, 3072), (1, 32, 16), (4, 33, 208)] {

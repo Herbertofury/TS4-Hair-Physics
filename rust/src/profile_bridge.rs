@@ -121,6 +121,7 @@ struct Owned {
     geom_sha256: Digest,
     rig_sha256: Digest,
     scalp_sha256: Digest,
+    origin: [Digest; 3],
 }
 impl Owned {
     fn bytes(&self) -> usize {
@@ -521,6 +522,7 @@ unsafe fn prepare(src: *const Input, out: *mut u64) -> Result<Owned> {
         geom_sha256: input.geom.sha256,
         rig_sha256: input.rig.sha256,
         scalp_sha256: input.scalp.sha256,
+        origin: [input.casp.sha256, input.game_sha256, input.content_sha256],
     })
 }
 
@@ -565,6 +567,20 @@ pub unsafe extern "C" fn thp_profile_view_v1(handle: u64, out: *mut Layout) -> u
         let owned = store.layouts.get(&handle).ok_or(Error::Stale)?;
         // SAFETY: output length and alignment checked; caller owns its lifetime.
         unsafe { out.write(owned.view()) };
+        Ok(())
+    })
+}
+/// Copy the CASP, game and provider pins at provisioning time. The frame
+/// path compares this value without touching the worker profile lock.
+/// # Safety
+/// Output must cover 96 distinct writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn thp_profile_origin_v1(handle: u64, out: *mut [Digest; 3]) -> u32 {
+    status(|| {
+        address(out, 96)?;
+        let store = STORE.lock().map_err(|_| Error::Internal)?;
+        let owned = store.layouts.get(&handle).ok_or(Error::Stale)?;
+        unsafe { out.write(owned.origin) };
         Ok(())
     })
 }
@@ -905,6 +921,14 @@ mod tests {
                 "case {ordinal}"
             );
             assert_ne!(id, 0);
+            if !api.packaged {
+                let mut origin = [[0u8; 32]; 3];
+                assert_eq!(unsafe { thp_profile_origin_v1(id, &mut origin) }, 0);
+                assert_eq!(
+                    origin,
+                    [input.casp.sha256, input.game_sha256, input.content_sha256]
+                );
+            }
             let mut raw = MaybeUninit::<Layout>::uninit();
             assert_eq!(unsafe { (api.view)(id, raw.as_mut_ptr()) }, 0);
             let view = unsafe { raw.assume_init_ref() };
@@ -930,7 +954,20 @@ mod tests {
                 assert!(s == &v[20..28], "packed joint or weight mismatch");
             }
             validate_layout(view, &g, &slots);
-            if let Some(scene) = api.scene.as_ref().filter(|_| ea && width == 2) {
+            if let Some(scene) = api.scene.as_ref().filter(|_| ea) {
+                // The scene verifier currently qualifies whole 16-bit draws.
+                // Keep the independent width-4 profile regression above.
+                let ib16: Vec<u8> = g
+                    .triangles
+                    .iter()
+                    .flatten()
+                    .flat_map(|i| u16::try_from(*i).unwrap().to_le_bytes())
+                    .collect();
+                let render = Input {
+                    ib_width: 2,
+                    ib: span(&ib16),
+                    ..input
+                };
                 let xyz: Vec<[f32; 3]> = g.positions.iter().map(|&[x, y, z]| [x, -z, y]).collect();
                 // SAFETY: synchronous, all live spans and both DLLs are
                 // retained until the command list and comparison complete.
@@ -938,7 +975,7 @@ mod tests {
                     (scene.run)(
                         scene.image,
                         scene.getter,
-                        &input,
+                        &render,
                         xyz.as_ptr().cast(),
                         scene.shader.as_ptr(),
                         scene.shader.len(),

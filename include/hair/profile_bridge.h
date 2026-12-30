@@ -68,6 +68,7 @@ typedef struct thp_profile_layout_v1 {
  * Serialize release against view and use of all returned pointers. */
 uint32_t thp_profile_prepare_v1(const thp_profile_input_v1 *input, uint64_t *handle);
 uint32_t thp_profile_view_v1(uint64_t handle, thp_profile_layout_v1 *out);
+uint32_t thp_profile_origin_v1(uint64_t handle, uint8_t origin[96]);
 uint32_t thp_profile_release_v1(uint64_t handle);
 
 #ifdef __cplusplus

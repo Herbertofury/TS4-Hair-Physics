@@ -60,7 +60,7 @@ Face select_face(const thp_profile_layout_v1 &model,const std::vector<Float3>&po
         u32 endpoint=model.node_vertex[g[0]+(tip?g[1]-1:0)];
         if(bool(model.binding4[4*endpoint+3])==tip)wanted[endpoint]=1;
     }
-    Face best{};
+    Face best{};double score=0;
     for(u32 i=0;i<model.triangles;++i){
         const u32 *t=model.indices+3*i;
         if(exclude && (shares(*exclude,t[0])||shares(*exclude,t[1])||shares(*exclude,t[2])))continue;
@@ -70,7 +70,10 @@ Face select_face(const thp_profile_layout_v1 &model,const std::vector<Float3>&po
                 const u32 y=(x+1)%3;
                 double area=double(points[b][x]-points[a][x])*(points[c][y]-points[a][y])-
                     double(points[c][x]-points[a][x])*(points[b][y]-points[a][y]);
-                if(std::abs(area)>std::abs(best.area))best={{a,b,c},x,y,area};
+                float mobility{};
+                std::memcpy(&mobility,model.binding4+4*a+3,sizeof(mobility));
+                const double candidate=std::abs(area)*(tip?mobility*mobility:1.f);
+                if(candidate>score){best={{a,b,c},x,y,area};score=candidate;}
             }
         }
     }
@@ -90,9 +93,9 @@ void camera(const Face &face,const std::vector<Float3> &p,float *project){
 // Only a triangle with all three tagged corners can pass this fragment gate.
 constexpr char ps_source[]=R"shader(
 struct Result {float4 tags:SV_Target0; float4 eye:SV_Target1;};
-Result main(float3 uv:TEXCOORD1,float4 uv1:TEXCOORD2,float4 eye:TEXCOORD3) {
+Result main(float3 normal:TEXCOORD0,float3 uv:TEXCOORD1,float4 uv1:TEXCOORD2,float4 eye:TEXCOORD3) {
     float3 weight=float3(uv.xy,uv1.x);
-    if(any(weight<.08) || abs(dot(weight,1.0.xxx)-1)>.001 ||
+    if(!all(isfinite(normal)) || any(weight<.08) || abs(dot(weight,1.0.xxx)-1)>.001 ||
        (uv1.y>.001 && uv1.y<.999))discard;
     Result r;r.tags=float4(weight,uv1.y);r.eye=float4(eye.xyz,1);return r;
 }
@@ -294,7 +297,7 @@ extern "C" int check_scene(const ts4hp::EngineApi* api,const thp_profile_input_v
         const bool is_tip=step==1 || step==2 || step==4;
         const auto &face=is_tip?tip:root;
         stamp.frame=stamp.tick=stamp.pose=stamp.contact=step;
-        const float dx=.00025f*float(step-1);
+        const float dx=.00075f*float(step-1);
         std::memcpy(actor.world,identity,64);actor.world[3]=dx;
         for(u32 i=0;i<model.vertices;++i){
             actor_points[i]=bind[i];actor_points[i][0]+=dx;

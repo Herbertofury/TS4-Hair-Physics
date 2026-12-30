@@ -83,6 +83,7 @@ struct Session {
     gpu::Contract primary{};
     ThpRenderStamp identity{};
     u32 geom_group{},casp_group{};
+    std::array<uint8_t,96> origin{};
     std::array<uint8_t,32> geom_hash{},rig_hash{},scalp_hash{};
     std::array<Slot,max_passes> slots{};
     gpu::Correction packet{};
@@ -113,6 +114,7 @@ void *create(const EngineSetup *request) noexcept try {
        model.geom_instance!=a.geom || model.lod!=a.lod || !model.used_palette ||
        !model.skin2 || !model.chains || !model.node_vertex || !model.guide4)return nullptr;
     auto s=std::make_unique<Session>();
+    if(thp_profile_origin_v1(request->profile,s->origin.data()))return nullptr;
     s->identity=a;s->primary=key;s->count=request->count;
     s->geom_group=model.geom_group;s->casp_group=model.casp_group;
     std::memcpy(s->geom_hash.data(),model.geom_sha256,32);
@@ -171,6 +173,7 @@ bool Session::advance(const EngineUpdate &u) noexcept {
        !g.count || !g.capsules || !std::isfinite(u.wetness) || u.wetness<0 || u.wetness>1 ||
        f.tick!=s.tick || f.frame!=s.frame || f.pose!=s.pose || f.draw!=g.stamp.draw ||
        f.contract.context!=primary.context ||
+       !thp_render_witness_origin_v1(u.witness,origin.data()) ||
        !thp_render_witness_asset_v1(u.witness,&s,geom_group,casp_group,
            geom_hash.data(),rig_hash.data(),scalp_hash.data()))return false;
     u32 mask=0;

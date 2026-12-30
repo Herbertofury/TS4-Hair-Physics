@@ -40,8 +40,12 @@ def parse(stdout, pins, pairs, scene):
     ea.require(len(layouts) == len(proofs) == len(pairs) == 12 and all(layouts) and all(proofs),
                "Missing or malformed profile results")
     scenes = [line for line in lines if line.startswith("THP_SCENE ")]
-    expected = [f"THP_SCENE ordinal={i} rc=0" for i in (0, 2, 4, 6)] if scene else []
+    expected = [f"THP_SCENE ordinal={i} rc=0" for i in range(7)] if scene else []
     ea.require(scenes == expected, "Unexpected scene test coverage")
+    measured = [line for line in lines if line.startswith("ENGINE_STEP ")]
+    summaries = [line for line in lines if line.startswith("ENGINE_SCENE ")]
+    ea.require(len(measured) == 4 * len(expected) and len(summaries) == len(expected),
+               "Incomplete scene measurement")
     rows = []
     for ordinal, (layout, proof, pair) in enumerate(zip(layouts, proofs, pairs)):
         row = dict(zip(FIELDS, map(int, layout.groups())))
@@ -56,7 +60,32 @@ def parse(stdout, pins, pairs, scene):
         row.update(source="EA" if ordinal < 7 else "CC", ib_width=width, negative_checks=negatives,
                    casp_sha256=sha(part[24:]), geom_sha256=sha(mesh[24:]),
                    stale_view_rejected=True, repeated_release_rejected=True, released=True,
-                   scene_verified=scene and ordinal in (0, 2, 4, 6))
+                   scene_verified=scene and ordinal < 7)
+        if row["scene_verified"]:
+            ticks = []
+            for tick, line in enumerate(measured[4*ordinal:4*ordinal+4], 1):
+                m = re.fullmatch(r"ENGINE_STEP tick=(\d+) vertex=(\d+) tip=([01]) IA=(\d+) GS=(\d+) "
+                                 r"displacement=([0-9.e+-]+) native_error=([0-9.e+-]+)", line)
+                ea.require(m, "Invalid pixel readback")
+                actual, vertex, tip, ia, gs = map(int, m.groups()[:5])
+                displacement, error = map(float, m.groups()[5:])
+                ea.require(tick == actual and (tick != 3) == bool(tip) and vertex < row["vertices"]
+                           and ia == gs == row["triangles"] and 0 <= error < 1e-5
+                           and 0 <= displacement < .1, "Invalid draw or corner measurement")
+                ticks.append(dict(tick=tick, vertex=vertex, tip=bool(tip), triangles=ia,
+                                  displacement_m=displacement, reference_error_m=error))
+            peak = max(t["displacement_m"] for t in ticks if t["tip"])
+            root = ticks[2]["displacement_m"]
+            ea.require(len({t["vertex"] for t in ticks if t["tip"]}) == 1
+                       and ticks[0]["displacement_m"] < 1e-6 and peak > 1e-5 and
+                       root < 1e-5 and peak > 5 * root, "Corner motion did not qualify")
+            m = re.fullmatch(r"ENGINE_SCENE vertices=(\d+) triangles=(\d+) ticks=4 tip=([0-9.e+-]+) "
+                             r"root=([0-9.e+-]+) native_error=([0-9.e+-]+) PASS", summaries[ordinal])
+            ea.require(m and (int(m[1]), int(m[2])) == (row["vertices"], row["triangles"])
+                       and (float(m[3]), float(m[4]), float(m[5])) ==
+                       (peak, root, max(t["reference_error_m"] for t in ticks)),
+                       "Scene summary does not agree with draw readbacks")
+            row.update(scene_ib_width=2, measured_steps=ticks, peak_tip_m=peak, root_delta_m=root)
         rows.append(row)
     return rows
 
@@ -125,7 +154,10 @@ def execute(args, locks):
     sources = [Path(__file__), Path(gpu.__file__), Path(ea.__file__), Path(cc.__file__)]
     sources.extend(root / item for item in [
         "rust/src/profile_bridge.rs", "rust/src/gpu_stream_test.rs", "include/hair/profile_bridge.h",
-        "native/dx11/guide_warp/tests.cpp", "native/dx11/engine_api.hpp"])
+        "native/dx11/guide_warp/tests.cpp", "native/dx11/engine_api.hpp",
+        "native/dx11/guide_warp/scene.cpp", "native/dx11/guide_warp/stage.rs",
+        "include/hair/witness_bridge.h", "include/hair/render_witness.h",
+        "rust/src/witness_bridge.rs", "rust/src/render_witness.rs", "native/dx11/engine.cpp"])
     before = {p.name: source_pin(p).hex() for p in sources}
     env = {k: v for k, v in os.environ.items()
            if not k.upper().startswith("THP_GUIDE_PACKAGE_") and k.upper() != "THP_GUIDE_SCENE"}
@@ -147,7 +179,9 @@ def execute(args, locks):
     ea.require(all(before[p.name] == source_pin(p).hex() for p in sources), "Test source changed")
     if args.out:
         write_json(args.out, dict(schema=1, kind="packaged-profile-bridge", live_verified=False,
-            scene_verified=scene, scene_reader_sha256=args.scene_reader_sha256,
+            scene_verified=scene, renderer="D3D11 WARP",
+            actor_source="controlled neutral fixture", live_owner_verified=False,
+            scene_reader_sha256=args.scene_reader_sha256,
             vs992_sha256=VS_SHA if scene else None, precomp_sha256=PRECOMP_SHA if scene else None,
             raw_assets_retained=False, fixture_stream_sha256=sha(stream),
             submitted_streams="source-derived neutral test buffers with remapped joints",
@@ -165,7 +199,7 @@ def main():
     cli.add_argument("--sha256", required=True, help="Helper SHA-256")
     cli.add_argument("--bundle", type=Path, required=True)
     cli.add_argument("--manifest-sha256", required=True)
-    cli.add_argument("--scene-reader-sha256", help="Enable four additional VS992 scene cases")
+    cli.add_argument("--scene-reader-sha256", help="Enable seven additional VS992 scene cases")
     cli.add_argument("--out", type=Path)
     args = cli.parse_args()
     with ExitStack() as locks:

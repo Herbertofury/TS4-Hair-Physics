@@ -2,18 +2,50 @@
 
 This x64 DLL starts on an explicit call from the mod script inside the supported game process. It has no graphics proxy, external controller, key hook or presentation interception. The optional tool window and persistent settings link directly into the same DLL with `THP_MENU=ON`.
 
+The packaged engine exposes a versioned x64 function table. The QA script
+verifies the table size before starting observation. Observation mode
+does not manufacture a renderer owner or issue replacement draws.
+
 ## Build
 
 Use an existing verified MinHook v1.3.4 directory. The shared Apex NativeOverlay source directory is compatible. CMake compares all consumed files against the pinned manifest. Redistribute the full notice in MINHOOK-LICENSE.txt with any distributed binary.
 
 ```powershell
 cargo rustc --manifest-path rust/Cargo.toml --release --locked --lib -- "--remap-path-prefix=$HOME=/local" "--remap-path-prefix=$pwd=/src"
-cmake -S native/dx11 -B $Build -G 'Visual Studio 17 2022' -A x64 "-DTHP_MINHOOK=$MinHook" -DTHP_MENU=ON
+cmake -S native/dx11 -B $Build -G 'Visual Studio 17 2022' -A x64 "-DTHP_MINHOOK=$MinHook" "-DTHP_FXC=$Fxc" -DTHP_MENU=ON -DTHP_HISTORY=ON -DTHP_ENGINE=ON
 cmake --build $Build --config Release --parallel 1
 ctest --test-dir $Build -C Release --output-on-failure
 ```
 
 The script loads only TS4HairPhysics.dll. The standalone WARP executable is a separate test build. The optional `direct_stage_test` verification DLL is also test-only. Build its `installed_stage.rs` runner against the existing External CAS shader reader using the matching Rust compiler and library search paths. Pass the explicit installed PRECOMP path and stage 924 or 978. The reader keeps original shader code in memory. Each test device verifies unchanged triangle counts and command-list execution without duplicate observation. The installed-stage fixtures also require distinct skin fingerprints after actual CPU pose updates.
+
+## Packaged engine
+
+The worker prepares each profile from the resolved CASP, GEOM, rig, scalp
+and exact indexed streams. The renderer holds one session per instance.
+The independent native producer must supply a complete current scene,
+client roster, sampled actor positions, joint rows, commands, shader
+and constant-buffer evidence through the interface in
+[engine_api.hpp](engine_api.hpp). Stage and resource revisions are checked
+before dispatch. The producer reserves execution order and keeps resources
+and the witness valid through the last pass. The primary VS933 or VS992
+must precede its consumers. The current witness excludes VS658.
+
+The return codes for issuing a draw are 0 for untouched, 1 for submitted
+and 2 for submitted with a restoration error. Only 0 permits the original
+draw. An invalid packet on the GPU passes through the original attributes
+during that single submission. The producer must serialize retirement,
+discard a session after unsuccessful issuance and recreate it on owner,
+outfit, form, device, profile or topology changes. Profile creation and
+scene verification allocate worker memory. Never run them in a draw callback.
+
+The game-side observation path still lacks an independent current actor and
+command producer. Historical copies and script outfit observations cannot
+supply that evidence. The detached package test loads the actual pinned DLL,
+uses the installed VS992 in memory and compares measured root and tip pixels
+with a control on the D3D11 software device. It uses a synthetic actor and
+camera, tagged fixture UVs, and a separated capsule. It cannot qualify game
+ownership, visuals or gameplay timing.
 
 ## Ownership and evidence
 

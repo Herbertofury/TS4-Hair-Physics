@@ -100,6 +100,7 @@ pub enum Reject {
 pub struct Witness {
     // Exact VS constant metadata only. No borrowed game arrays or COM objects.
     pub(crate) constants: Box<[[[u64; 5]; 3]]>,
+    pub(crate) origin: Option<[[u8; 32]; 3]>,
     asset: ownership::Asset,
     stamp: Stamp,
     passes: Box<[Pass]>,
@@ -279,6 +280,7 @@ impl Witness {
         Ok(Self {
             stamp,
             constants: Box::new([]),
+            origin: None,
             asset: actor.asset,
             passes: owner.passes.into(),
         })
@@ -350,6 +352,18 @@ pub extern "C" fn thp_render_witness_buffer_v1(
             p.ordinal == ordinal && cb[lane] == [handle, lifetime, revision, offset, bytes]
         })
     })
+}
+/// # Safety
+/// Caller provides the 96 readable profile origin bytes in CASP/game/content order.
+#[no_mangle]
+pub unsafe extern "C" fn thp_render_witness_origin_v1(
+    handle: *const Handle,
+    origin: *const [[u8; 32]; 3],
+) -> u32 {
+    if origin.is_null() {
+        return 0;
+    }
+    inspect(handle, |w| w.origin.as_ref() == Some(unsafe { &*origin }))
 }
 /// # Safety
 /// Non-null aligned expected must point to a stable initialized Stamp.

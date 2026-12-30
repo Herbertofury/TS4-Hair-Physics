@@ -26,6 +26,7 @@ typedef struct ThpRenderPass {
  * Queries return 1 only on exact match. Every other result preserves native. */
 uint32_t thp_render_witness_check_v1(const ThpRenderWitness*, const ThpRenderStamp*);
 /* Each digest points to exactly 32 stable readable bytes. */
+uint32_t thp_render_witness_origin_v1(const ThpRenderWitness*, const uint8_t origin[96]);
 uint32_t thp_render_witness_asset_v1(const ThpRenderWitness*, const ThpRenderStamp*,
     uint32_t geom_group, uint32_t casp_group, const uint8_t *geom_sha256,
     const uint8_t *rig_sha256, const uint8_t *scalp_sha256);
