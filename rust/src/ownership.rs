@@ -320,12 +320,17 @@ fn same_pose(a: &[Vec3], b: &[Vec3]) -> bool {
         })
 }
 fn matches(a: &Actor<'_>, d: &Draw<'_>) -> bool {
-    // No pass, actor ID or command-list ordering as a tie breaker. Multiple
-    // indistinguishable owners are a refusal, even for different requested passes.
-    a.asset == d.submission.asset
+    // A recolor can have a distinct CASP and swatch but exactly the same
+    // vertex stream. Only independently observed features can split owners.
+    // Signed zero is not an independent spatial difference.
+    a.asset.profile.geometry_sha256 == d.submission.asset.profile.geometry_sha256
         && a.palette == d.palette
         && (0..60).all(|i| a.palette & (1 << i) == 0 || a.bones[i] == d.bones[i])
-        && same_pose(a.positions, d.positions)
+        && a.positions.len() == d.positions.len()
+        && a.positions
+            .iter()
+            .zip(d.positions)
+            .all(|(x, y)| x.x == y.x && x.y == y.y && x.z == y.z)
 }
 fn validate_actor(a: &Actor<'_>, sample: Sample) -> Result<(), Reject> {
     let k = a.key;
@@ -420,6 +425,11 @@ pub fn join(s: &Scene<'_>, ordinal: u64) -> Result<Candidate, Reject> {
         let (actor_index, a) = owners.next().ok_or(Reject::Missing)?;
         if owners.next().is_some() {
             return Err(Reject::Ambiguous);
+        }
+        // Unique spatial association still requires exact bits and the full
+        // asset contract before it can be reported as a diagnostic candidate.
+        if a.asset != d.submission.asset || !same_pose(a.positions, d.positions) {
+            return Err(Reject::Missing);
         }
         if a.pose_generation != d.submission.pose_generation {
             return Err(Reject::Stale);
@@ -885,6 +895,33 @@ mod tests {
         ];
         assert_eq!(join(&scene(&roster, &identical), 2), Err(Reject::Ambiguous));
     }
+    #[test]
+    fn recolor_and_signed_zero_cannot_identify_an_owner() {
+        let p = part();
+        let mut other = A;
+        other[0].z = -0.0;
+        let mut actors = [actor(&p, 1, &A), actor(&p, 2, &other)];
+        actors[1].asset.casp.instance += 1;
+        actors[1].asset.material += 1;
+        actors[1].key.material = actors[1].asset.material;
+        let mut draws = [
+            draw(1, 0, &A),
+            draw(2, 1, &A),
+            draw(3, 0, &other),
+            draw(4, 1, &other),
+        ];
+        for d in &mut draws[2..] {
+            d.submission.asset = actors[1].asset;
+        }
+        assert_eq!(join(&scene(&actors, &draws), 1), Err(Reject::Ambiguous));
+        // Even with only one owner, signed zero cannot relax bit verification.
+        actors[0].positions = &other;
+        assert_eq!(
+            join(&scene(&actors[..1], &draws[..2]), 1),
+            Err(Reject::Missing)
+        );
+    }
+
     #[test]
     fn wrong_pass_missing_or_stale_never_joins() {
         let p = part();
