@@ -17,7 +17,7 @@ update. Per-Sim and per-style controls require verified owners.
 The detached backend has moved a contact-driven fixture. The game diagnostic
 only observes draw submissions. It cannot animate unverified hair.
 See [native diagnostics](native/dx11/README.md) and
-[qualification evidence](docs/RUNTIME-QUALIFICATION.md).
+[standalone CAS evidence](docs/DIRECT-CAS-EVIDENCE.md).
 
 ## Design target
 
