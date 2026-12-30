@@ -1,8 +1,57 @@
 //! Diagnostic-only framed read of independently identified original GEOM resources.
 //! Never writes asset data, performs native injection, or claims active rig proof.
 use std::{collections::BTreeMap, io::{self, BufWriter, Read, Write}};
-use ts4_hair_physics::{classifier::Config, profile::decode_geom};
+use ts4_hair_physics::{classifier::Config, profile::{decode_casp, decode_geom, decode_rig, BoneRole}};
+
+/// Framed, read-only CASP/RIG compatibility checks. Feed all candidate
+/// rigs before GEOMs. Multiple matches must never select an active rig.
+fn associations() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = io::stdin().lock();
+    let mut out = BufWriter::new(io::stdout().lock());
+    let mut rigs = Vec::new();
+    let mut total = 0usize;
+    loop {
+        let mut header = [0u8; 8];
+        if input.read(&mut header[..1])? == 0 { break; }
+        input.read_exact(&mut header[1..])?;
+        let size = u32::from_le_bytes(header[4..].try_into()?) as usize;
+        if size == 0 || size > 128 * 1024 * 1024 { return Err("invalid fixture size".into()); }
+        let mut data = vec![0; size];
+        input.read_exact(&mut data)?;
+        match &header[..4] {
+            b"CASP" => {
+                let part = decode_casp(&data).map_err(|e| format!("CASP: {e:?}"))?;
+                let keys = part.lods.iter().flat_map(|(level, meshes)| meshes.iter().map(move |k| (level,k)))
+                    .map(|(level,k)| format!(r#"[{},"{:08X}:{:08X}:{:016X}",{}]"#,level,k.kind,k.group,k.instance,part.links_hair(*level,*k)))
+                    .collect::<Vec<_>>().join(",");
+                writeln!(out,r#"{{"version":{},"body_type":{},"age_gender":{},"species":{},"links":[{}]}}"#,part.version,part.body_type,part.age_gender,part.species,keys)?;
+            }
+            b"RIG " => {
+                total += size;
+                if total > 32 * 1024 * 1024 || rigs.len() >= 4096 { return Err("rig limits exceeded".into()); }
+                let rig = decode_rig(&data).map_err(|e| format!("RIG: {e:?}"))?;
+                let hashes = rig.roles().iter().map(|b|format!(r#""{:08X}""#,b.hash)).collect::<Vec<_>>().join(",");
+                let heads = rig.roles().iter().filter(|b| b.role == BoneRole::Scalp).count();
+                writeln!(out,r#"{{"hashes":[{}],"heads":{}}}"#,hashes,heads)?;
+                rigs.push(rig);
+            }
+            b"GEOM" | b"G044" => {
+                let geom = match ts4_hair_physics::profile::decode_geom_resource(&data,&Config::default()) {
+                    Ok(geom) => geom,
+                    Err(e) => { writeln!(out,r#"{{"rejected":"{e:?}"}}"#)?; out.flush()?; continue; }
+                };
+                let matches = rigs.iter().enumerate().filter(|(_,r)| r.bind_palette(&geom).is_ok())
+                    .map(|(i,_)| i.to_string()).collect::<Vec<_>>().join(",");
+                writeln!(out,r#"{{"compatible_rigs":[{}],"version":{},"vertices":{},"triangles":{},"live_rig_verified":false}}"#,matches,geom.version,geom.positions.len(),geom.triangles.len())?;
+            }
+            _ => return Err("invalid resource frame".into()),
+        }
+        out.flush()?;
+    }
+    Ok(())
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().skip(1).collect::<Vec<_>>() == ["--association-fixture-stdin"] { return associations(); }
     if std::env::args().skip(1).collect::<Vec<_>>() != ["--historical-verified-fixture-stdin"] { return Err("requires authenticated historical fixture input".into()); }
     let mut input=io::stdin().lock(); let mut out=BufWriter::new(io::stdout().lock());
     loop {

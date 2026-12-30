@@ -19,18 +19,20 @@ pub struct PoseKeyV1 {
 }
 impl PoseKeyV1 {
     fn key(self)->Option<PoseKey>{
-        if self.lod>u8::MAX as u32 || [self.sim,self.mesh,self.rig,self.material,
-            self.lot_generation,self.device_generation,self.instance_generation,
-            self.pose_generation,self.topology_generation].contains(&0){return None;}
-        Some(PoseKey{hair:HairIdentity{sim:self.sim,mesh:self.mesh,rig:self.rig,material:self.material,
+        if self.lod>u8::MAX as u32 {return None;}
+        let key=PoseKey{hair:HairIdentity{sim:self.sim,mesh:self.mesh,rig:self.rig,material:self.material,
             outfit:self.outfit,occult_form:self.occult_form,lot_generation:self.lot_generation,
             device_generation:self.device_generation,instance_generation:self.instance_generation,lod:self.lod as u8},
-            pose_generation:self.pose_generation,topology_generation:self.topology_generation})
+            pose_generation:self.pose_generation,topology_generation:self.topology_generation};
+        key.valid().then_some(key)
     }
 }
 const MAX_VERTICES:usize=250_000;
 const MAX_GUIDES:usize=4096;
-struct Plan{ bindings:Vec<VertexBinding>,pinned:Vec<usize>,max_displacement:f32 }
+struct Plan{
+    bindings:Vec<VertexBinding>,pinned:Vec<usize>,max_displacement:f32,
+    owner:Option<(HairIdentity,u64,usize)>,
+}
 thread_local! {static PLANS:RefCell<HashMap<u64,Plan>>=RefCell::new(HashMap::new());}
 static NEXT:AtomicU64=AtomicU64::new(1);
 
@@ -77,7 +79,7 @@ pub unsafe extern "C" fn thp_deform_plan_create_v2(bindings:*const BindingV1,n:u
             if plans.len()>=1024{return 0}
             let id=loop{let value=NEXT.load(Ordering::Relaxed);let Some(next)=value.checked_add(1)else{return 0};if NEXT.compare_exchange_weak(value,next,Ordering::Relaxed,Ordering::Relaxed).is_ok(){break value}};
             if id==0{return 0}
-            plans.insert(id,Plan{bindings:src.iter().map(|b|VertexBinding{
+            plans.insert(id,Plan{owner:None,bindings:src.iter().map(|b|VertexBinding{
                 guide_a:b.guide_a as usize,guide_b:b.guide_b as usize,blend:b.blend,mobility:b.mobility,rigid:b.rigid!=0
             }).collect(),pinned:pinned.iter().map(|&i|i as usize).collect(),max_displacement});id
         })
@@ -105,9 +107,13 @@ pub unsafe extern "C" fn thp_deform_apply_v1(
         if !disjoint(o,v)||!disjoint(o,n)||!disjoint(o,s){return 3}
         let (Some(nk),Some(sk),Some(p))=(native_key.key(),solved_key.key(),proof(proof_bits)) else{return 3};
         PLANS.with(|plans|{
-            let Ok(plans)=plans.try_borrow()else{return 3};
-            let Some(plan)=plans.get(&id)else{return 3};
+            let Ok(mut plans)=plans.try_borrow_mut()else{return 3};
+            let Some(plan)=plans.get_mut(&id)else{return 3};
             if plan.bindings.len()!=vertex_count{return 3}
+            // The native and solved keys can both refer to the same NEW
+            // instance. Their equality alone cannot qualify old bindings.
+            let owner=(nk.hair,nk.topology_generation,guide_count);
+            if plan.owner.is_some_and(|bound|bound!=owner){return 2}
             // SAFETY: caller guarantees buffer validity, checked extents,
             // alignment and distinct output. All borrowing is scoped to this call.
             let orig=unsafe{slice::from_raw_parts(vertices,vertex_count)};
@@ -117,7 +123,7 @@ pub unsafe extern "C" fn thp_deform_apply_v1(
             match deform_transient_with_pins(p,&NativePose{key:nk,vertices:orig,guides:ng},
                 &SolvedPose{source:sk,guides:sg,accepted_contact:contact_accepted==1},
                 &plan.bindings,&plan.pinned,plan.max_displacement,dst){
-                DeformResult::Applied{..}=>0,DeformResult::NativeUnverified=>1,
+                DeformResult::Applied{..}=>{plan.owner=Some(owner);0},DeformResult::NativeUnverified=>1,
                 DeformResult::NativeStale=>2,DeformResult::NativeInvalid=>3,
                 DeformResult::NativeContactFallback=>4,DeformResult::NativeOutOfBounds=>5,
             }
@@ -144,5 +150,29 @@ mod tests{
             assert_eq!(out,[Vec3::new(1.2,2.,3.)]);
         }
         assert_eq!(thp_deform_plan_release_v1(id),1);assert_eq!(thp_deform_plan_release_v1(id),0);
+    }
+    #[test] fn first_success_binds_only_one_instance_topology_and_guide_layout(){
+        let b=BindingV1{guide_a:0,guide_b:1,blend:1.,mobility:1.,rigid:0};
+        let id=unsafe{thp_deform_plan_create_v1(&b,1,1.)};
+        assert_ne!(id,0);
+        let v=[Vec3::new(1.,2.,3.)];let n=[Vec3::ZERO;3];
+        let s=[Vec3::ZERO,Vec3::new(0.2,0.,0.),Vec3::ZERO];
+        let apply=|key,bits,count,out:&mut Vec3|unsafe{
+            thp_deform_apply_v1(id,key,key,bits,1,v.as_ptr(),1,n.as_ptr(),s.as_ptr(),count,out,1)
+        };
+        let mut out=Vec3::ZERO;
+        let other=PoseKeyV1{sim:2,..k()};
+        assert_eq!(apply(other,0,2,&mut out),1);
+        assert_eq!(apply(k(),31,2,&mut out),0);
+        out=Vec3::ZERO;
+        for stale in [other,PoseKeyV1{instance_generation:12,..k()},PoseKeyV1{lod:1,..k()},
+                PoseKeyV1{topology_generation:15,..k()},PoseKeyV1{occult_form:3,..k()}]{
+            assert_eq!(apply(stale,31,2,&mut out),2);
+        }
+        assert_eq!(apply(k(),31,3,&mut out),2);
+        assert_eq!(out,Vec3::ZERO);
+        assert_eq!(apply(PoseKeyV1{pose_generation:18,..k()},31,2,&mut out),0);
+        assert_eq!(out,Vec3::new(1.2,2.,3.));
+        assert_eq!(thp_deform_plan_release_v1(id),1);
     }
 }

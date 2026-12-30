@@ -14,6 +14,7 @@ pub enum GeometryError {
     UnqualifiedWrapper, InvalidMagic, UnsupportedVersion, Truncated, InvalidLayout,
     GeometryLimit, InvalidCoordinate, InvalidSkin, InvalidTriangle, InvalidTail,
     UnqualifiedScalp, InvalidScalp,
+    InvalidCasp, InvalidRig, MissingWeightedBone, UnverifiedHairLink,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WeightEncoding { NormalizedU8, Float32 }
@@ -59,14 +60,21 @@ fn validate_skin(s:SkinWeights,palette_len:usize)->bool {
 
 /// Decode the observed native GEOM resource structure independently from the
 /// renderer. The 44-byte wrapper offset is permitted only if the adapter has
-/// separately authenticated the enclosing resource layout. GEOM15 tail and
-/// unqualified alternate layouts deliberately preserve native appearance.
+/// separately authenticated the enclosing resource layout. GEOM 15 appends
+/// 20-byte state records before its TGI table (External CAS layout). Reading
+/// them never authorizes a particular active state or changes native topology.
 pub fn decode_geom(raw:&[u8], offset:usize, wrapper_verified:bool, limits:&ClassifierConfig)->Result<DecodedGeometry,GeometryError> {
     if offset!=0 && (offset!=44 || !wrapper_verified) {return Err(GeometryError::UnqualifiedWrapper);}
     let mut r=Reader{raw,pos:offset};
     if r.take(4)?!=b"GEOM" {return Err(GeometryError::InvalidMagic);}
-    let version=r.u32()?;if !matches!(version,5|12|13|14){return Err(GeometryError::UnsupportedVersion);}
-    let _tgi_offset=r.u32()?;let _tgi_size=r.u32()?;let shader_hash=r.u32()?;
+    let version=r.u32()?;if !matches!(version,5|12|13|14|15){return Err(GeometryError::UnsupportedVersion);}
+    let relative = r.u32()? as usize;
+    let table_start = r.pos.checked_add(relative).ok_or(GeometryError::InvalidTail)?;
+    let table_size = r.u32()? as usize;
+    if version == 15 && (table_size < 4 || table_start.checked_add(table_size) != Some(raw.len())) {
+        return Err(GeometryError::InvalidTail);
+    }
+    let shader_hash=r.u32()?;
     if shader_hash!=0 {let n=r.u32()? as usize; if !r.take(n)?.starts_with(b"MTNF"){return Err(GeometryError::InvalidLayout);}}
     let merge_group=r.u32()?;let sort_order=r.u32()?;let count=r.u32()? as usize;let fields=r.u32()? as usize;
     if count==0 || fields==0 || fields>MAX_CHANNELS {return Err(GeometryError::InvalidLayout);}
@@ -117,9 +125,30 @@ pub fn decode_geom(raw:&[u8], offset:usize, wrapper_verified:bool, limits:&Class
     let mut palette_hashes=Vec::with_capacity(palette_count);let mut unique=BTreeSet::new();
     for _ in 0..palette_count{let h=r.u32()?;if !unique.insert(h){return Err(GeometryError::InvalidSkin);}palette_hashes.push(h);}
     if !skin.iter().all(|v|validate_skin(*v,palette_count)){return Err(GeometryError::InvalidSkin);}
+    if version == 15 {
+        let states = r.i32_count()?;
+        r.skip_rows(states, 20)?;
+        if r.pos != table_start { return Err(GeometryError::InvalidTail); }
+    }
     if r.pos<raw.len(){let n=r.i32_count()?;r.skip_rows(n,16)?;}
     if r.pos!=raw.len(){return Err(GeometryError::InvalidTail);}
     Ok(DecodedGeometry{version,shader_hash,merge_group,sort_order,positions,triangles,skin,palette_hashes,weight_encoding:encoding})
+}
+
+/// Resolve a single GEOM chunk directly from the DBPF payload. Reject
+/// ambiguous object counts and truncated or overlapping RCOL extents.
+pub fn decode_geom_resource(raw: &[u8], limits: &ClassifierConfig) -> Result<DecodedGeometry, GeometryError> {
+    if raw.starts_with(b"GEOM") { return decode_geom(raw, 0, false, limits); }
+    let mut r = Reader { raw, pos: 0 };
+    if r.u32()? != 3 { return Err(GeometryError::UnqualifiedWrapper); }
+    r.take(8)?;
+    let external = r.u32()? as usize;
+    if r.u32()? != 1 { return Err(GeometryError::UnqualifiedWrapper); }
+    r.skip_rows(external.checked_add(1).ok_or(GeometryError::InvalidLayout)?, 16)?;
+    let start = r.u32()? as usize;
+    let size = r.u32()? as usize;
+    if start != r.pos || start.checked_add(size) != Some(raw.len()) { return Err(GeometryError::UnqualifiedWrapper); }
+    decode_geom(&raw[start..], 0, false, limits)
 }
 
 // Exact nearest-point-on-triangle distance. f64 avoids overflow for finite
@@ -176,6 +205,215 @@ pub fn scalp_distances(hair:&[[f32;3]], scalp:&[[f32;3]], triangles:&[Triangle],
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum BoneRole{Scalp,HairMovable,Other,Unknown}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub struct RigBone{pub hash:u32,pub role:BoneRole}
+// Static resource readers follow this project's original hairphysics/casp.py
+// and rig.py. All resource choices, including override winners, belong to
+// the adapter. These readers cannot infer an active actor or pose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ResourceKey { pub kind: u32, pub group: u32, pub instance: u64 }
+
+#[derive(Debug)]
+pub struct CasPart {
+    pub version: u32,
+    pub body_type: u32,
+    pub age_gender: u32,
+    pub species: u32,
+    pub occult_mask: Option<u32>,
+    pub region_map: ResourceKey,
+    pub lods: BTreeMap<u8, Vec<ResourceKey>>,
+}
+
+impl CasPart {
+    /// A positive link is necessary but cannot establish current visibility.
+    pub fn links_hair(&self, lod: u8, mesh: ResourceKey) -> bool {
+        self.body_type == 2 && mesh.kind == 0x015A1849 && mesh.instance != 0
+            && self.lods.get(&lod).is_some_and(|keys| keys.contains(&mesh))
+    }
+}
+
+impl Reader<'_> {
+    fn skip_count8(&mut self, width: usize) -> Result<(), GeometryError> {
+        let count = self.u8()?;
+        self.skip_rows(count as usize, width)
+    }
+    fn link(&mut self, keys: &[ResourceKey]) -> Result<ResourceKey, GeometryError> {
+        keys.get(self.u8()? as usize).copied().ok_or(GeometryError::InvalidCasp)
+    }
+    fn bone_index(&mut self, size: usize) -> Result<Option<usize>, GeometryError> {
+        match self.u32()? {
+            u32::MAX => Ok(None),
+            v if (v as usize) < size => Ok(Some(v as usize)),
+            _ => Err(GeometryError::InvalidRig),
+        }
+    }
+}
+
+pub fn decode_casp(raw: &[u8]) -> Result<CasPart, GeometryError> {
+    use GeometryError::InvalidCasp;
+    let mut r = Reader { raw, pos: 0 };
+    let version = r.u32()?;
+    if !(26..=52).contains(&version) { return Err(GeometryError::UnsupportedVersion); }
+    let boundary = (r.u32()? as usize).checked_add(8).ok_or(InvalidCasp)?;
+    let mut table = Reader { raw, pos: boundary };
+    let count = table.u8()? as usize;
+    if raw.len() - table.pos != count * 16 { return Err(InvalidCasp); }
+    let mut keys = Vec::with_capacity(count);
+    for _ in 0..count {
+        let instance = u64::from_le_bytes(table.take(8)?.try_into().unwrap());
+        keys.push(ResourceKey { instance, group: table.u32()?, kind: table.u32()? });
+    }
+    r.raw = &raw[..boundary];
+    if r.u32()? != 0 { return Err(InvalidCasp); } // unsupported preset data
+    let mut bytes = 0usize;
+    for shift in (0..=28).step_by(7) {
+        let octet = r.u8()?;
+        if shift == 28 && octet > 15 { return Err(InvalidCasp); }
+        bytes |= ((octet & 127) as usize) << shift;
+        if octet < 128 { break; }
+    }
+    if bytes % 2 != 0 || char::decode_utf16(r.take(bytes)?.chunks_exact(2)
+        .map(|w| u16::from_be_bytes([w[0],w[1]]))).any(|w| w.is_err()) {
+        return Err(InvalidCasp);
+    }
+    if !f32::from_bits(r.u32()?).is_finite() { return Err(InvalidCasp); }
+    r.take(11)?; // swatch order, outfit, material hash and flags
+    if version >= 39 { r.take(1)?; }
+    if version >= 50 { r.take(2)?; }
+    let exclusions = if version >= 51 { r.i32_count()? } else if version >= 41 { 2 } else { 1 };
+    r.skip_rows(exclusions, 8)?;
+    r.take(if version > 36 { 8 } else { 4 })?;
+    let tags = r.i32_count()?;
+    r.skip_rows(tags, if version >= 37 { 6 } else { 4 })?;
+    r.take(if version >= 43 { 17 } else { 13 })?;
+    let body_type = r.u32()?;
+    r.take(4)?;
+    let age_gender = r.u32()?;
+    let species = if version >= 32 { r.u32()? } else { 1 };
+    if version >= 34 { r.take(12)?; } else if r.u8()? != 0 { r.take(1)?; }
+    r.skip_count8(4)?; // swatch colors
+    r.link(&keys)?;
+    r.link(&keys)?;
+    if version >= 28 { r.take(8)?; }
+    if version >= 30 && r.u8()? != 0 { r.take(12)?; }
+    let occult_mask = if version >= 31 { Some(r.u32()?) } else { None };
+    if version >= 46 { r.take(8)?; }
+    if version >= 38 { r.take(8)?; }
+    if version >= 39 { r.take(8)?; }
+    if version >= 44 { r.take(44)?; }
+    if version >= 46 { r.skip_count8(1)?; }
+    r.link(&keys)?;
+    r.link(&keys)?;
+    r.take(4)?;
+    let mut lods = BTreeMap::new();
+    for _ in 0..r.u8()? {
+        let level = r.u8()?;
+        r.take(4)?;
+        r.skip_count8(12)?;
+        let mut meshes = Vec::new();
+        for _ in 0..r.u8()? { meshes.push(r.link(&keys)?); }
+        if lods.insert(level, meshes).is_some() { return Err(InvalidCasp); }
+    }
+    for _ in 0..r.u8()? { r.link(&keys)?; }
+    r.link(&keys)?;
+    r.link(&keys)?;
+    r.take(1)?;
+    let region_map = r.link(&keys)?;
+    for _ in 0..r.u8()? {
+        r.take(1)?;
+        if !f32::from_bits(r.u32()?).is_finite() { return Err(InvalidCasp); }
+    }
+    r.link(&keys)?;
+    r.link(&keys)?;
+    if version >= 27 { r.take(4)?; }
+    for since in [29,42,49,52] { if version >= since { r.link(&keys)?; } }
+    if r.pos != boundary { return Err(InvalidCasp); }
+    Ok(CasPart { version, body_type, age_gender, species, occult_mask, region_map, lods })
+}
+
+#[derive(Debug)]
+pub struct BindBone {
+    pub parent: Option<usize>,
+    pub position: [f32; 3],
+    pub orientation_raw: [f32; 4],
+    pub scale: [f32; 3],
+}
+
+#[derive(Debug)]
+pub struct DecodedRig {
+    roles: Vec<RigBone>,
+    by_hash: BTreeMap<u32, usize>,
+    bind: Vec<BindBone>,
+}
+impl DecodedRig {
+    pub fn roles(&self) -> &[RigBone] { &self.roles }
+    pub fn bind(&self) -> &[BindBone] { &self.bind }
+
+    /// Resolve only active influence slots. Zero-weight padding is not a bone.
+    pub fn bind_palette(&self, g: &DecodedGeometry) -> Result<Vec<Option<usize>>, GeometryError> {
+        if g.positions.is_empty() || g.skin.len() != g.positions.len() || g.palette_hashes.len() > MAX_PALETTE {
+            return Err(GeometryError::InvalidSkin);
+        }
+        let palette: Vec<_> = g.palette_hashes.iter().map(|h| self.by_hash.get(h).copied()).collect();
+        for &row in &g.skin {
+            if !validate_skin(row, palette.len()) { return Err(GeometryError::InvalidSkin); }
+            for (i, w) in row.palette_indices.into_iter().zip(row.weights) {
+                if w > 0.0 && palette[i as usize].is_none() { return Err(GeometryError::MissingWeightedBone); }
+            }
+        }
+        Ok(palette)
+    }
+}
+
+pub fn decode_rig(raw: &[u8]) -> Result<DecodedRig, GeometryError> {
+    use GeometryError::InvalidRig;
+    let mut r = Reader { raw, pos: 0 };
+    if (r.u32()?, r.u32()?) != (3,1) { return Err(GeometryError::UnsupportedVersion); }
+    let n = r.i32_count()?;
+    if n == 0 || n > u16::MAX as usize || n > (raw.len() - r.pos) / 60 { return Err(InvalidRig); }
+    let mut by_hash = BTreeMap::new();
+    let mut bind = Vec::with_capacity(n);
+    let mut roles = Vec::with_capacity(n);
+    for i in 0..n {
+        let position = f32s::<3>(r.take(12)?);
+        let orientation_raw = f32s::<4>(r.take(16)?);
+        let scale = f32s::<3>(r.take(12)?);
+        if !finite3(position) || !finite3(scale) || !orientation_raw.iter().all(|v| v.is_finite()) {
+            return Err(InvalidRig);
+        }
+        let len = r.i32_count()?;
+        let name = r.take(len)?;
+        if !name.is_ascii() { return Err(InvalidRig); }
+        r.bone_index(n)?;
+        let parent = r.bone_index(n)?;
+        let hash = r.u32()?;
+        r.take(4)?;
+        if by_hash.insert(hash, i).is_some() { return Err(InvalidRig); }
+        // Exact head name + hash observed in EA RIG 3.1. Slot names and
+        // custom head-like substrings cannot establish scalp attachment.
+        let role = match (name == b"b__Head__", hash == 0x0F97B21B) {
+            (true,true) => BoneRole::Scalp,
+            (false,false) => BoneRole::Other,
+            _ => return Err(InvalidRig),
+        };
+        roles.push(RigBone { hash, role });
+        bind.push(BindBone { parent, position, orientation_raw, scale });
+    }
+    let mut seen = vec![usize::MAX; n];
+    for start in 0..n {
+        let mut current = Some(start);
+        while let Some(i) = current {
+            if seen[i] == start { return Err(InvalidRig); }
+            if seen[i] != usize::MAX { break; }
+            seen[i] = start;
+            current = bind[i].parent;
+        }
+    }
+    for _ in 0..r.i32_count()? {
+        let entries = r.i32_count()?;
+        for _ in 0..entries + 3 { r.bone_index(n)?; }
+    }
+    if r.pos != raw.len() { return Err(InvalidRig); }
+    Ok(DecodedRig { roles, by_hash, bind })
+}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Region{VerifiedHair,ExplicitRigid,ProtectedOther,Ambiguous}
 #[derive(Clone,Copy,Debug)]pub enum RegionEvidence<'a>{VerifiedHairOnly,PerVertex(&'a[Region]),Unverified}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum AuthorStyle{Unspecified,Loose,Ponytail,Braid,Curl,AlphaCards}
@@ -275,6 +513,142 @@ impl ProfileCache{
 
 #[cfg(test)] mod tests {
  use super::*;
+ fn rig_bytes(rows:&[(&str,u32,i32)]) -> Vec<u8> {
+    let mut data = Vec::new();
+    for value in [3u32,1,rows.len() as u32] { data.extend(value.to_le_bytes()); }
+    for &(name,hash,parent) in rows {
+        for v in [0f32,0.,0.,0.,0.,0.,1.,1.,1.,1.] { data.extend(v.to_le_bytes()); }
+        data.extend((name.len() as u32).to_le_bytes());
+        data.extend(name.as_bytes());
+        for v in [u32::MAX,parent as u32,hash,0] { data.extend(v.to_le_bytes()); }
+    }
+    data.extend(0u32.to_le_bytes());
+    data
+ }
+ const HEAD:u32 = 0x0F97B21B;
+ #[test]
+ fn geom15_validates_rcol_state_and_tgi_extents() {
+    let mut chunk=b"GEOM".to_vec();
+    for v in [15u32,0,20,0,0,0,3,3] { chunk.extend(v.to_le_bytes()); }
+    for (usage,kind,size) in [(1u32,1u32,12),(4,2,4),(5,2,4)] {
+        chunk.extend(usage.to_le_bytes());
+        chunk.extend(kind.to_le_bytes());
+        chunk.push(size);
+    }
+    for p in [[0f32;3],[0.,1.,0.],[1.,0.,0.]] {
+        for v in p { chunk.extend(v.to_le_bytes()); }
+        chunk.extend([0,0,0,0,255,0,0,0]);
+    }
+    chunk.extend(1u32.to_le_bytes());
+    chunk.push(2);
+    chunk.extend(3u32.to_le_bytes());
+    chunk.extend([0,0,1,0,2,0]);
+    for v in [0,0,0,1,HEAD] { chunk.extend(v.to_le_bytes()); }
+    let state_count=chunk.len();
+    chunk.extend(1u32.to_le_bytes());
+    chunk.extend([0;20]);
+    let relative=(chunk.len()-12) as u32;
+    chunk[8..12].copy_from_slice(&relative.to_le_bytes());
+    chunk.extend(1u32.to_le_bytes());
+    chunk.extend([0;16]);
+    let mut raw=Vec::new();
+    for v in [3u32,0,0,0,1,0,0,0,0,44,chunk.len() as u32] { raw.extend(v.to_le_bytes()); }
+    raw.extend(&chunk);
+    let cfg=ClassifierConfig::default();
+    let parsed=decode_geom_resource(&raw,&cfg).unwrap();
+    assert_eq!(parsed.version,15);
+    assert_eq!(parsed.palette_hashes,[HEAD]);
+    assert_eq!(parsed,decode_geom_resource(&chunk,&cfg).unwrap());
+    for offset in [16,36,40,44+8,44+12,44+state_count,raw.len()-20] {
+        let mut bad=raw.clone();
+        bad[offset]+=1;
+        assert!(decode_geom_resource(&bad,&cfg).is_err(), "offset {offset}");
+    }
+ }
+ #[test]
+ fn rig_requires_unambiguous_head_hierarchy_and_weighted_bones() {
+    let raw = rig_bytes(&[("b__Head__",HEAD,1),("b__Neck__",0xBC81D5B8,-1)]);
+    let rig = decode_rig(&raw).unwrap();
+    assert_eq!(rig.roles()[0].role,BoneRole::Scalp);
+    assert_eq!(rig.bind()[0].parent,Some(1));
+    for n in 0..raw.len() { assert!(decode_rig(&raw[..n]).is_err()); }
+    for rows in [
+        [("A",1,1),("B",2,0)],
+        [("A",1,-1),("B",1,0)],
+        [("A",1,-1),("b__Head__",2,0)],
+        [("A",1,-1),("b__Head___slot",HEAD,0)],
+    ] { assert!(decode_rig(&rig_bytes(&rows)).is_err()); }
+    let mut geom=fixture();
+    assert_eq!(rig.bind_palette(&geom),Err(GeometryError::MissingWeightedBone));
+    geom.palette_hashes=vec![HEAD,42];
+    geom.skin[0].palette_indices=[0,1,255,255];
+    assert_eq!(rig.bind_palette(&geom).unwrap(),vec![Some(0),None]);
+    geom.skin[0].weights=[0.5,0.5,0.,0.];
+    assert_eq!(rig.bind_palette(&geom),Err(GeometryError::MissingWeightedBone));
+ }
+ fn casp_bytes(body: u32) -> Vec<u8> {
+    let mut data=Vec::new();
+    data.extend(27u32.to_le_bytes());
+    data.extend([0;8]); // offset, no presets
+    data.extend([0;1+4+11+8+4+4+13]); // empty name through texture space
+    data.extend(body.to_le_bytes());
+    data.extend(0u32.to_le_bytes());
+    data.extend(12408u32.to_le_bytes());
+    data.extend([0;1+1+2+2+4]); // pack flag through sort layer
+    data.extend([1,0,0,0,0,0,0,1,1]); // LOD 0 -> table entry 1
+    data.extend([0;1+4+1+2+4]); // no slots, overrides, UV
+    let offset=(data.len()-8) as u32;
+    data[4..8].copy_from_slice(&offset.to_le_bytes());
+    data.push(2);
+    data.extend([0;16]);
+    data.extend(17u64.to_le_bytes());
+    data.extend(9u32.to_le_bytes());
+    data.extend(0x015A1849u32.to_le_bytes());
+    data
+ }
+ #[test]
+ fn casp_uses_full_tgi_lod_and_hair_semantic() {
+    let raw=casp_bytes(2);
+    let part=decode_casp(&raw).unwrap();
+    let mesh=ResourceKey{kind:0x015A1849,group:9,instance:17};
+    assert!(part.links_hair(0,mesh));
+    assert!(!part.links_hair(1,mesh));
+    assert!(!part.links_hair(0,ResourceKey{group:8,..mesh}));
+    assert!(!decode_casp(&casp_bytes(20)).unwrap().links_hair(0,mesh));
+    for n in 0..raw.len() { assert!(decode_casp(&raw[..n]).is_err()); }
+    let mut bad=raw.clone();
+    let index=bad.len()-33-12-1;
+    bad[index]=2;
+    assert!(decode_casp(&bad).is_err());
+    bad=raw;
+    bad[4..8].fill(255);
+    assert!(decode_casp(&bad).is_err());
+ }
+ #[test]
+ fn resource_to_guide_requires_exact_winners_rig_scalp_and_regions() {
+    use crate::pipeline::{HairResources,prepare_hair};
+    let part=decode_casp(&casp_bytes(2)).unwrap();
+    let rig=decode_rig(&rig_bytes(&[("b__Head__",HEAD,-1)])).unwrap();
+    let mut geom=fixture();
+    geom.palette_hashes[0]=HEAD;
+    let input=HairResources{
+        part:&part, lod:0, mesh:part.lods[&0][0], geometry:&geom, rig:&rig,
+        scalp:&[[-0.1,0.,-0.1],[0.1,0.,-0.1],[0.,0.,0.1]], scalp_triangles:&[[0,1,2]],
+        resolved_winners:true,exact_rig_binding:true,exact_scalp_bind_space:true,
+        regions:RegionEvidence::VerifiedHairOnly,style:AuthorStyle::Unspecified,
+    };
+    let cfg=ClassifierConfig::default();
+    let prepared=prepare_hair(input,cfg).unwrap();
+    assert_eq!(prepared.layout.covered_mobile,2);
+    assert_eq!(prepared.layout.native_mobile_fallback,0);
+    assert_eq!(prepared.palette_binding,vec![Some(0)]);
+    assert!(prepared.layout.vertex_bindings[0].rigid);
+    for unqualified in [
+        HairResources{lod:1,..input}, HairResources{resolved_winners:false,..input},
+        HairResources{exact_rig_binding:false,..input}, HairResources{exact_scalp_bind_space:false,..input},
+        HairResources{regions:RegionEvidence::Unverified,..input},
+    ] { assert!(prepare_hair(unqualified,cfg).is_err()); }
+ }
  fn fixture()->DecodedGeometry{DecodedGeometry{version:14,shader_hash:0,merge_group:0,sort_order:0,positions:vec![[0.,0.,0.],[0.02,0.,0.],[0.,0.1,0.],[0.02,0.1,0.],[1.,0.,0.],[1.02,0.,0.],[1.,0.1,0.]],triangles:vec![[0,1,2],[1,3,2],[4,5,6]],skin:vec![SkinWeights{palette_indices:[0;4],weights:[1.,0.,0.,0.]};7],palette_hashes:vec![42],weight_encoding:Some(WeightEncoding::NormalizedU8)}}
  fn evidence<'a>(bones:&'a[RigBone],regions:RegionEvidence<'a>)->ProfileEvidence<'a>{ProfileEvidence{trusted_casp_hair:true,exact_rig_binding:true,exact_scalp_bind_space:true,rig_bones:bones,regions,authored_style:AuthorStyle::Unspecified}}
  #[test]fn native_head_weighted_distal_hair_moves_and_unknown_component_does_not(){let g=fixture();let preserved=g.clone();let bone=[RigBone{hash:42,role:BoneRole::Scalp}];let r=generate_profile(&g,&[0.,0.,0.1,0.1,0.3,0.3,0.3],evidence(&bone,RegionEvidence::VerifiedHairOnly),ClassifierConfig::default());assert_eq!(r.status,ProfileStatus::Partial);assert_eq!(r.mobility[..4],[0.,0.,1.,1.]);assert_eq!(r.mobility[4..],[0.,0.,0.]);assert_eq!(g,preserved);assert_eq!(r.components[0].style,ProfileStyle::LongDrape);}

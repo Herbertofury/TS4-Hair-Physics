@@ -129,6 +129,38 @@ pub fn build_guides(g:&DecodedGeometry,p:&GeneratedProfile,limits:GuideLimits)->
     Ok(out)
 }
 impl GuideLayout {
+    /// Gather original evaluated nodes in the exact flattened order consumed
+    /// by deform_transient_with_pins. The owning adapter must establish the
+    /// pose, topology and vertex order. Failed gathers leave output intact.
+    pub fn sample_native(&self, post_skin_vertices: &[Vec3], out: &mut [Vec3]) -> bool {
+        if post_skin_vertices.len() != self.vertex_bindings.len()
+            || self.chains.is_empty() || self.chains.len() != self.roots.len()
+            || self.chains.len() != self.chain_components.len()
+            || self.chains.len() != self.chain_styles.len()
+            || !(2..=4096).contains(&out.len()) {
+            return false;
+        }
+        let mut offset = 0;
+        for (chain, &root) in self.chains.iter().zip(&self.roots) {
+            if root != offset || !(2..=128).contains(&chain.len())
+                || chain.len() > out.len() - offset { return false; }
+            for (i, &index) in chain.iter().enumerate() {
+                let Some(&position) = post_skin_vertices.get(index as usize) else { return false; };
+                let b = &self.vertex_bindings[index as usize];
+                if !position.finite() || (i == 0 && (!b.rigid || b.mobility != 0.0))
+                    || (i != 0 && (b.rigid || !(0.0 < b.mobility && b.mobility <= 1.0))) {
+                    return false;
+                }
+            }
+            offset += chain.len();
+        }
+        if offset != out.len() { return false; }
+        for (node, &index) in out.iter_mut().zip(self.chains.iter().flatten()) {
+            *node = post_skin_vertices[index as usize];
+        }
+        true
+    }
+
     /// Each independent guide root must remain precisely in the same evaluated
     /// native coordinate frame before its deltas may be used.
     pub fn verify_pins(&self,native:&[Vec3],solved:&[Vec3])->bool{
@@ -144,6 +176,14 @@ impl GuideLayout {
   let original=geom.positions.clone();let l=build_guides(&geom,&p,GuideLimits{max_guides_per_component:4,max_nodes_per_guide:16,max_lateral:0.5}).unwrap();
   assert_eq!(l.covered_mobile,4);assert_eq!(l.native_mobile_fallback,0);assert!(l.vertex_bindings[0].rigid);
   let native=l.chains.iter().flatten().map(|&v|point(&geom,v as usize)).collect::<Vec<_>>();assert!(l.verify_pins(&native,&native));assert_eq!(geom.positions,original);
+  let mut posed:Vec<_>=(0..geom.positions.len()).map(|v|point(&geom,v)+Vec3::new(1.,2.,3.)).collect();
+  let mut sampled=vec![Vec3::ZERO;native.len()];
+  assert!(l.sample_native(&posed,&mut sampled));
+  for (s,&p) in sampled.iter().zip(&native){assert_eq!(*s,p+Vec3::new(1.,2.,3.));}
+  let frozen=sampled.clone();
+  posed[*l.chains.last().unwrap().last().unwrap() as usize].y=f32::NAN;
+  assert!(!l.sample_native(&posed,&mut sampled));
+  assert_eq!(sampled,frozen);
   geom.triangles.clear();let l=build_guides(&geom,&p,GuideLimits{max_guides_per_component:4,max_nodes_per_guide:16,max_lateral:0.5}).unwrap();assert_eq!(l.native_mobile_fallback,4);
  }
 }

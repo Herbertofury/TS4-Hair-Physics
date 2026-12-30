@@ -32,7 +32,7 @@ impl ContactConfig {
             contact_slop:p.tolerance.max(1e-6),max_pair_checks:p.max_samples.saturating_mul(4).max(1),
             ..Self::default()}
     }
-    fn valid(self)->bool {
+    pub(crate) fn valid(self)->bool {
         [self.margin,self.penetration_tolerance,self.contact_slop,self.static_friction,
             self.dynamic_friction,self.max_velocity_change,self.velocity_tolerance].iter().all(|x|x.is_finite()&&*x>=0.0)
             &&self.dynamic_friction<=self.static_friction&&self.static_friction<=2.0

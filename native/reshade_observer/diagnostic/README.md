@@ -1,0 +1,11 @@
+# API 21 draw diagnostic R3
+
+Build from the checkout with `cmake -S native/reshade_observer/diagnostic -B ../generated/reshade-draw-r3 -G "Visual Studio 17 2022" -A x64` then `cmake --build ../generated/reshade-draw-r3 --config Release --parallel 1`. Run alone in a disposable profile via the existing QA host script. Do not install in a daily game.
+
+R3 reuses the R2 signature set, immutable-only matcher, mutation invalidation and duplicate exclusions. At sampled immediate-context DrawIndexed events, it asks D3D11 for actual bound IA, VS, PS, index, vertex and VS constant buffers, releasing every returned reference in the callback. This samples effective bindings directly, including shared buffers and nonzero offsets. No Map, graphics-state change, replay or resource readback is issued. Shader identifiers come from DXBC headers, only for diagnostics. Constant-buffer metadata does not prove pose or palette contents. No camera, Sim, material, pass or draw identity is inferred.
+
+* `TS4HP_R3` entries include the present ordinal plus one, draw arguments, and category (0–38 unique source counts by R2 table order, 39 duplicate, 40 non-hair control count, 41 general). Counts only nominate samples. Each category is sampled at most once every 90 presents (240 for general), at most two samples per present and 384 overall. The general sample only considers counts of at least 900 divisible by three.
+* IA entries use semantic/index, format, slot, offset and instance step rate. Shader entries contain byte size and the 16-byte DXBC container identifier. A dash means unbound, a question mark means unavailable metadata. The direct-mapped table has 4096 slots. A collision loses metadata. Concurrent misses invalidate older metadata.
+* IB and vertex fields mean index width or stride, byte offset, byte capacity and D3D11 usage. VS b-slots give byte capacity, usage, start and length in 16-byte constants if Context1 is available. Zero length is unknown. API-reported lengths may exceed capacity and cannot be used as direct memory extents.
+* `TS4HP_R3_HEALTH` separates sampled draws from exact R2 markers and reports loss. Once the immutable matcher loses evidence, only the independent metadata survey continues. A candidate marker never licenses a replacement. Time the shipping path separately from this opt-in diagnostic.
+

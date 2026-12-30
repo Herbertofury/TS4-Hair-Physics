@@ -20,6 +20,14 @@ pub struct PoseKey {
     pub topology_generation: u64,
 }
 
+impl PoseKey {
+    pub(crate) fn valid(self) -> bool {
+        let h = self.hair;
+        ![h.sim, h.mesh, h.rig, h.material, h.lot_generation, h.device_generation,
+          h.instance_generation, self.pose_generation, self.topology_generation].contains(&0)
+    }
+}
+
 pub struct NativePose<'a> {
     pub key: PoseKey,
     pub vertices: &'a [Vec3],
@@ -53,6 +61,7 @@ fn delta(b: VertexBinding, original: &[Vec3], solved: &[Vec3]) -> Option<Vec3> {
         || !b.mobility.is_finite() || !(0.0..=1.0).contains(&b.mobility) {
         return None;
     }
+    if b.guide_a >= original.len() || b.guide_b >= original.len() { return None; }
     if b.rigid || b.mobility == 0.0 { return Some(Vec3::ZERO); }
     let a = *solved.get(b.guide_a)? - *original.get(b.guide_a)?;
     let c = *solved.get(b.guide_b)? - *original.get(b.guide_b)?;
@@ -88,6 +97,7 @@ pub fn deform_transient_with_pins(
         return DeformResult::NativeUnverified;
     }
     if native.key != solved.source { return DeformResult::NativeStale; }
+    if !native.key.valid() { return DeformResult::NativeInvalid; }
     if !solved.accepted_contact { return DeformResult::NativeContactFallback; }
     if native.vertices.is_empty() || native.vertices.len() > 250_000
         || native.vertices.len() != bindings.len() || out.len() != bindings.len()
@@ -113,7 +123,8 @@ pub fn deform_transient_with_pins(
         if d.length() > max_displacement || !bounded(p + d) {
             return DeformResult::NativeOutOfBounds;
         }
-        if d != Vec3::ZERO { changed += 1; }
+        // A sub-ULP offset can vanish when added to post-skin coordinates.
+        if p + d != p { changed += 1; }
     }
     for ((dst, &p), &b) in out.iter_mut().zip(native.vertices).zip(bindings) {
         // Copy rigid or zero-motion vertices literally (preserves signed zero).
@@ -152,6 +163,22 @@ mod tests {
         assert_eq!(out[1],vertices[1]);
         assert_eq!(out[2],Vec3::new(1.1,2.,3.));
         assert_eq!(vertices[2],Vec3::new(1.,2.,3.));
+    }
+    #[test]
+    fn zero_identity_and_invalid_rigid_indices_do_not_publish_or_count_motion() {
+        let v=[Vec3::new(100.,0.,0.)];
+        let base=[Vec3::ZERO,Vec3::new(0.,0.,-1.)];
+        let solved=[Vec3::ZERO,Vec3::new(1e-9,0.,-1.)];
+        let b=VertexBinding{guide_a:0,guide_b:1,blend:1.,mobility:1.,rigid:false};
+        let apply=|key,b,out:&mut[Vec3]|deform_transient(proof(),
+            &NativePose{key,vertices:&v,guides:&base},
+            &SolvedPose{source:key,guides:&solved,accepted_contact:true},&[b],1.,out);
+        let mut out=[Vec3::ZERO];
+        assert_eq!(apply(key(0),b,&mut out),DeformResult::NativeInvalid);
+        assert_eq!(apply(key(1),VertexBinding{guide_b:2,rigid:true,..b},&mut out),DeformResult::NativeInvalid);
+        assert_eq!(out,[Vec3::ZERO]);
+        assert_eq!(apply(key(1),b,&mut out),DeformResult::Applied{changed_vertices:0});
+        assert_eq!(out,v);
     }
     #[test]
     fn later_chain_root_cannot_move_even_when_first_root_is_correct(){

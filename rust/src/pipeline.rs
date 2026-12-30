@@ -2,6 +2,72 @@
 //! before committing. Actual TS4 draw selection, mesh binding and rendering are
 //! not implemented. Caller always renders original native hair on fallback.
 use crate::{capsule::{self,Capsule,CapsuleScratch,ProjectionConfig,ProjectionReport},solver::{self,Config,Guide,Sphere,Vec3}};
+use crate::{classifier, guide_builder, profile};
+
+/// Resource winners and bind-space evidence from the owning adapter. This
+/// worker-only input is invalidated by any change in the profile cache key.
+#[derive(Clone, Copy)]
+pub struct HairResources<'a> {
+    pub part: &'a profile::CasPart,
+    pub lod: u8,
+    pub mesh: profile::ResourceKey,
+    pub geometry: &'a profile::DecodedGeometry,
+    pub rig: &'a profile::DecodedRig,
+    pub scalp: &'a [[f32;3]],
+    pub scalp_triangles: &'a [classifier::Triangle],
+    pub resolved_winners: bool,
+    pub exact_rig_binding: bool,
+    pub exact_scalp_bind_space: bool,
+    pub regions: profile::RegionEvidence<'a>,
+    pub style: profile::AuthorStyle,
+}
+
+#[derive(Debug)]
+pub struct PreparedHair {
+    pub palette_binding: Vec<Option<usize>>,
+    pub profile: profile::GeneratedProfile,
+    pub layout: guide_builder::GuideLayout,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreparationError {
+    Asset(profile::GeometryError),
+    Profile(profile::ProfileStatus),
+    Guides(guide_builder::GuideBuildError),
+    IncompleteCoverage { covered: usize, uncovered: usize },
+}
+
+/// Run on an asset worker. This constructs a bind-space plan only. The
+/// renderer still has to verify the instance, pose and current colliders.
+pub fn prepare_hair(input: HairResources<'_>, cfg: classifier::Config) -> Result<PreparedHair, PreparationError> {
+    use PreparationError::*;
+    if !input.resolved_winners || !input.part.links_hair(input.lod, input.mesh) {
+        return Err(Asset(profile::GeometryError::UnverifiedHairLink));
+    }
+    if !input.exact_rig_binding || matches!(input.regions, profile::RegionEvidence::Unverified) {
+        return Err(Profile(profile::ProfileStatus::Unqualified));
+    }
+    let geom = input.geometry;
+    let palette_binding = input.rig.bind_palette(geom).map_err(Asset)?;
+    let distances = profile::scalp_distances(&geom.positions, input.scalp, input.scalp_triangles,
+        input.exact_scalp_bind_space).map_err(Asset)?;
+    let profile = profile::generate_profile(geom, &distances, profile::ProfileEvidence {
+        trusted_casp_hair: true,
+        exact_rig_binding: input.exact_rig_binding,
+        exact_scalp_bind_space: input.exact_scalp_bind_space,
+        rig_bones: input.rig.roles(),
+        regions: input.regions,
+        authored_style: input.style,
+    }, cfg);
+    let style = profile.components.iter().find(|c| c.mobile_vertices > 0)
+        .ok_or(Profile(profile.status))?.style;
+    let limits = guide_builder::derived_limits(geom, style)
+        .ok_or(Guides(guide_builder::GuideBuildError::Bounds))?;
+    let layout = guide_builder::build_guides(geom, &profile, limits).map_err(Guides)?;
+    if layout.covered_mobile == 0 || layout.native_mobile_fallback != 0 {
+        return Err(IncompleteCoverage { covered: layout.covered_mobile, uncovered: layout.native_mobile_fallback });
+    }
+    Ok(PreparedHair { palette_binding, profile, layout })
+}
 
 #[derive(Debug,Clone,Copy,PartialEq)]
 pub enum ProjectedStep {

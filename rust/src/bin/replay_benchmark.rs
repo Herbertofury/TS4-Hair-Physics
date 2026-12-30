@@ -21,11 +21,22 @@ fn clip(sims:usize,with_capsules:bool)->ReplayClip {
     ReplayClip{source:ReplaySource::Synthetic,specs:specs.into_boxed_slice(),frames:frames.into_boxed_slice()}
 }
 struct Sample { timed:Vec<f64>, reports:Vec<StepReport>, states:Vec<GuideState>, workers:usize }
-fn sample(clip:&ReplayClip,workers:usize,parallel:bool)->Result<Sample,String>{
+#[derive(Clone,Copy)]
+enum Schedule { Serial, Pool, Adaptive }
+impl Schedule {
+    fn engine(self,clip:&ReplayClip,workers:usize)->Result<ParallelReplay,String>{
+        match self {
+            Self::Adaptive=>ParallelReplay::for_worker(&clip.specs,workers),
+            Self::Pool=>ParallelReplay::new(&clip.specs,workers),
+            Self::Serial=>return Err("serial uses SequentialReplay".into()),
+        }.map_err(|e|format!("{e:?}"))
+    }
+}
+fn sample(clip:&ReplayClip,workers:usize,schedule:Schedule)->Result<Sample,String>{
     let warmup=20_usize.min(clip.frames.len().saturating_sub(1)) as u64;
     let mut times=Vec::with_capacity(clip.frames.len()-warmup as usize);let mut reports=Vec::with_capacity(clip.frames.len());
-    if parallel {
-        let mut engine=ParallelReplay::new(&clip.specs,workers).map_err(|e|format!("{e:?}"))?;
+    if !matches!(schedule,Schedule::Serial) {
+        let mut engine=schedule.engine(clip,workers)?;
         for frame in &clip.frames {let now=Instant::now();engine.submit(frame).map_err(|e|format!("{e:?}"))?;
             let report=engine.wait_complete().map_err(|e|format!("{e:?}"))?.ok_or("missing completed replay frame")?;
             let elapsed=now.elapsed();if frame.tick>=warmup{times.push(elapsed.as_secs_f64()*1000.);}reports.push(report);}
@@ -38,9 +49,9 @@ fn sample(clip:&ReplayClip,workers:usize,parallel:bool)->Result<Sample,String>{
     }
 }
 fn percentile(mut values:Vec<f64>,q:f64)->f64 {values.sort_by(f64::total_cmp);values[(q*values.len() as f64).ceil() as usize-1]}
-fn verify_trajectory(clip:&ReplayClip,workers:usize)->Result<(),String>{
+fn verify_trajectory(clip:&ReplayClip,workers:usize,schedule:Schedule)->Result<(),String>{
     let mut serial=SequentialReplay::new(&clip.specs).map_err(|e|format!("{e:?}"))?;
-    let mut parallel=ParallelReplay::new(&clip.specs,workers).map_err(|e|format!("{e:?}"))?;
+    let mut parallel=schedule.engine(clip,workers)?;
     for frame in &clip.frames {
         let expected=serial.step(frame).map_err(|e|format!("{e:?}"))?;
         parallel.submit(frame).map_err(|e|format!("{e:?}"))?;
@@ -49,41 +60,47 @@ fn verify_trajectory(clip:&ReplayClip,workers:usize)->Result<(),String>{
     }
     Ok(())
 }
-fn compare(clip:&ReplayClip,workers:usize,pairs:usize,label:&str)->Result<(),String>{
+fn compare(clip:&ReplayClip,workers:usize,pairs:usize,label:&str,schedule:Schedule)->Result<(),String>{
     clip.validate().map_err(|e|format!("{e:?}"))?;
     // Exact complete per-frame state proof outside timed samples; the paired
     // timings additionally join every report and exact terminal positions.
-    verify_trajectory(clip,workers)?;
+    verify_trajectory(clip,workers,schedule)?;
+    let policy=if matches!(schedule,Schedule::Adaptive){"adaptive"}else{"pool"};
     let mut sr=Vec::with_capacity(pairs);let mut pr=Vec::with_capacity(pairs);let mut sa=Vec::new();let mut pa=Vec::new();
     let mut worker_count=0;let mut rejected=0;let mut projection_calls=0;let mut projection_samples=0;
     for i in 0..pairs {
-        let (a,b)=if i%2==0{(sample(clip,workers,false)?,sample(clip,workers,true)?)}else{let b=sample(clip,workers,true)?;let a=sample(clip,workers,false)?;(a,b)};
+        let (a,b)=if i%2==0{(sample(clip,workers,Schedule::Serial)?,sample(clip,workers,schedule)?)}else{let b=sample(clip,workers,schedule)?;let a=sample(clip,workers,Schedule::Serial)?;(a,b)};
         if a.reports!=b.reports||a.states!=b.states{return Err(format!("equal-work replay parity failed for {label} pair {i}"));}
         worker_count=b.workers;sr.push(percentile(a.timed.clone(),0.5));pr.push(percentile(b.timed.clone(),0.5));
         sa.extend(a.timed);pa.extend(b.timed);rejected+=a.reports.iter().map(|r|r.attempted-r.accepted).sum::<usize>();
         projection_calls+=a.reports.iter().map(|r|r.projection_calls).sum::<u64>();projection_samples+=a.reports.iter().map(|r|r.projection_samples).sum::<u64>();
     }
     let serial=percentile(sr,0.5);let parallel=percentile(pr,0.5);
-    println!("scene={label} guides={} total_fixed_steps={} pairs={pairs} workers={worker_count} serial_median_ms={serial:.6} parallel_median_ms={parallel:.6} ratio={:.6} serial_p95_ms={:.6} parallel_p95_ms={:.6} serial_p99_ms={:.6} parallel_p99_ms={:.6} rejected_steps={rejected} projection_calls={projection_calls} projection_samples={projection_samples} exact_reports_and_final_state=true exact_untimed_every_frame_trajectory=true",clip.specs.len(),clip.frames.len(),parallel/serial,percentile(sa.clone(),0.95),percentile(pa.clone(),0.95),percentile(sa,0.99),percentile(pa,0.99));
+    println!("scene={label} policy={policy} guides={} total_fixed_steps={} pairs={pairs} workers={worker_count} serial_median_ms={serial:.6} parallel_median_ms={parallel:.6} ratio={:.6} serial_max_ms={:.6} parallel_max_ms={:.6} serial_p95_ms={:.6} parallel_p95_ms={:.6} serial_p99_ms={:.6} parallel_p99_ms={:.6} rejected_steps={rejected} projection_calls={projection_calls} projection_samples={projection_samples} exact_reports_and_final_state=true exact_untimed_every_frame_trajectory=true",clip.specs.len(),clip.frames.len(),parallel/serial,percentile(sa.clone(),1.),percentile(pa.clone(),1.),percentile(sa.clone(),0.95),percentile(pa.clone(),0.95),percentile(sa,0.99),percentile(pa,0.99));
     Ok(())
 }
-fn run(workers:usize,pairs:usize,capsules:bool,source:Option<PathBuf>)->Result<(),String>{
+fn run(workers:usize,pairs:usize,capsules:bool,source:Option<PathBuf>,schedule:Schedule,single:bool)->Result<(),String>{
     println!("Fixed-input portable CPU replay, identical guide work and collision queries. Not Sims FPS or proof of live capture authority.");
     println!("Alternating sequential/parallel order; timing includes dispatch, completion and collision. Up to20 warmup; every fixed update executed.");
     if let Some(path)=source {
-        if capsules{return Err("--capsule cannot modify a recorded fixture".into());}
+        if capsules || single{return Err("--capsule and --single require synthetic fixtures".into());}
         let file=std::fs::File::open(&path).map_err(|e|e.to_string())?;
         let clip=ts4_hair_physics::replay::io::read_clip(std::io::BufReader::new(file),ts4_hair_physics::replay::io::Limits::default()).map_err(|e|format!("capture rejected: {e:?}"))?;
         println!("Replay capture caller provenance={:?}; external capture validity must be independently verified.",clip.source);
-        compare(&clip,workers,pairs,"external_file")?;
+        compare(&clip,workers,pairs,"external_file",schedule)?;
     }else{
         println!("SYNTHETIC fixture; no live pose data.");
-        for sims in [1,8,20,40] {let clip=clip(sims,capsules);compare(&clip,workers,pairs,&format!("{sims}_virtual_sims"))?;}
+        for sims in [1,8,20,40] {
+            let clip=clip(sims,capsules);
+            compare(&clip,workers,pairs,&format!("{sims}_virtual_sims"),schedule)?;
+            if single {break;}
+        }
     }
     Ok(())
 }
 fn main()->ExitCode{
+    let mut schedule=Schedule::Adaptive;let mut single=false;
     let mut workers=4;let mut pairs=5;let mut capsules=false;let mut source=None;let mut a=std::env::args().skip(1);
-    while let Some(arg)=a.next(){match arg.as_str(){"--workers"=>match a.next().and_then(|x|x.parse::<usize>().ok()).filter(|x|*x>0){Some(x)=>workers=x,None=>{eprintln!("invalid worker count");return ExitCode::FAILURE;}},"--pairs"=>match a.next().and_then(|x|x.parse::<usize>().ok()).filter(|x|*x>0){Some(x)=>pairs=x,None=>{eprintln!("invalid pair count");return ExitCode::FAILURE;}},"--capsule"=>capsules=true,"--capture"=>match a.next(){Some(x)=>source=Some(PathBuf::from(x)),None=>{eprintln!("missing capture path");return ExitCode::FAILURE;}},_=>{eprintln!("usage: replay_benchmark [--workers N] [--pairs N] [--capsule | --capture PATH]");return ExitCode::FAILURE;}}}
-    match run(workers,pairs,capsules,source){Ok(())=>ExitCode::SUCCESS,Err(e)=>{eprintln!("{e}");ExitCode::FAILURE}}
+    while let Some(arg)=a.next(){match arg.as_str(){"--pool"=>schedule=Schedule::Pool,"--single"=>single=true,"--workers"=>match a.next().and_then(|x|x.parse::<usize>().ok()).filter(|x|*x>0){Some(x)=>workers=x,None=>{eprintln!("invalid worker count");return ExitCode::FAILURE;}},"--pairs"=>match a.next().and_then(|x|x.parse::<usize>().ok()).filter(|x|*x>0){Some(x)=>pairs=x,None=>{eprintln!("invalid pair count");return ExitCode::FAILURE;}},"--capsule"=>capsules=true,"--capture"=>match a.next(){Some(x)=>source=Some(PathBuf::from(x)),None=>{eprintln!("missing capture path");return ExitCode::FAILURE;}},_=>{eprintln!("usage: replay_benchmark [--pool] [--single] [--workers N] [--pairs N] [--capsule | --capture PATH]");return ExitCode::FAILURE;}}}
+    match run(workers,pairs,capsules,source,schedule,single){Ok(())=>ExitCode::SUCCESS,Err(e)=>{eprintln!("{e}");ExitCode::FAILURE}}
 }

@@ -12,7 +12,7 @@ ALLOWED = {"README.md", "AGENTS.md", "CMakeLists.txt", ".gitignore", ".github",
            "docs", "include", "native", "rust", "src", "tests", "tools"}
 SKIP = {".git", "target", "out", "build", "__pycache__", ".pytest_cache", ".local"}
 EXTENSIONS = {".rs", ".toml", ".lock", ".cpp", ".c", ".hpp", ".h", ".md", ".py",
-              ".ps1", ".json", ".yml", ".yaml", ".txt", ".gitignore", ".cmake", ".inc"}
+              ".ps1", ".json", ".yml", ".yaml", ".txt", ".gitignore", ".cmake", ".inc", ".hlsl"}
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -73,7 +73,9 @@ def main():
         "includes_user_content": False, "includes_third_party_host_binary": False,
         "runtime_artifact_roles": {"ts4_hair_physics.dll": "portable core candidate; not activated in game",
           "ts4hp_reshade_observer_r1.addon64": "observer-only native actual API/DX11/draw/present proof; no hair identity or deformation",
-          "ts4hp_reshade_identity_candidate_r2.addon64": "experimental source-identity candidate only; not tested in game"},
+          "ts4hp_reshade_identity_candidate_r2.addon64": "experimental source-identity candidate only",
+          "ts4hp_draw_probe.addon64": "R3 diagnostic only",
+          "ts4hp_pose_probe.addon64": "R4 deferred diagnostic only"},
         "do_not_install_both_observers_or_automatically_activate": True,
         "members": [{"name": k, "bytes": len(v), "sha256": digest(v)} for k, v in sorted(rows.items())]}
     rows["manifest.json"] = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()

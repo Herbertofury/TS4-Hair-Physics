@@ -51,7 +51,7 @@ pub struct NativeBindingProof{
  pub full_mesh_contact:Option<FullMeshContactCertificate>,
 }
 impl NativeBindingProof{
- fn verified(self)->bool{runtime::activation(self.activation)==ActivationDecision::EligibleCandidate&&self.evaluated_vertex_order&&self.coordinate_space&&self.position_and_normal_contract&&self.all_required_passes&&self.original_index_and_other_streams&&self.mod_owned_stream&&self.no_gpu_readback_or_wait}
+ pub(crate) fn verified(self)->bool{runtime::activation(self.activation)==ActivationDecision::EligibleCandidate&&self.evaluated_vertex_order&&self.coordinate_space&&self.position_and_normal_contract&&self.all_required_passes&&self.original_index_and_other_streams&&self.mod_owned_stream&&self.no_gpu_readback_or_wait}
 }
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum Reject{Unqualified,WrongDraw,Disabled,Reentrant,Frame(RenderFallback),WrongFrameGeneration,UncertifiedFullMeshContact,WrongVertexCount,UploadUnavailable,ForeignStream,BackendDeclined}

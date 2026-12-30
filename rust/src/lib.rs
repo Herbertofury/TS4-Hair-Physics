@@ -18,3 +18,5 @@ pub mod replay;
 pub mod contact;
 pub mod guide_builder;
 pub mod mesh_contact;
+pub mod posed_surface;
+pub mod instance;

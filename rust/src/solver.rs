@@ -407,6 +407,17 @@ pub fn step_styled_with_projection_and_contact<F,C>(guide:&mut Guide,root:Vec3,i
 }
 fn step_impl<const STYLED:bool,F,C>(guide:&mut Guide,root:Vec3,inertial_accel:Vec3,
     spheres:&[Sphere],cfg:&Config,style:Option<&StylePhysics>,project:Option<F>,contact:Option<C>)->bool where F:FnOnce(&[Vec3],&mut[Vec3])->bool,C:FnOnce(&[Vec3],&mut[Vec3],f32)->bool {
+    integrate::<STYLED, _, _, _>(guide, root, inertial_accel, spheres, cfg, style,
+        project, contact, |_, _, predicted, _| predicted)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn integrate<const STYLED: bool, F, C, P>(guide: &mut Guide, root: Vec3, inertial_accel: Vec3,
+    spheres: &[Sphere], cfg: &Config, style: Option<&StylePhysics>, project: Option<F>,
+    contact: Option<C>, predict: P) -> bool
+where F: FnOnce(&[Vec3], &mut [Vec3]) -> bool,
+      C: FnOnce(&[Vec3], &mut [Vec3], f32) -> bool,
+      P: Fn(usize, Vec3, Vec3, f32) -> Vec3 {
     if !bounded(root) || !bounded(inertial_accel) ||
         !storage_ok(guide) || !config_ok(cfg) ||
         !guide.previous_dt.is_finite() || !(0.0..=MAX_DT).contains(&guide.previous_dt)
@@ -442,7 +453,8 @@ fn step_impl<const STYLED:bool,F,C>(guide:&mut Guide,root:Vec3,inertial_accel:Ve
         let scale=h/prior;
         for i in 1..x.len() {
             let now=x[i];
-            x[i]=now+(now-prev[i])*(damp*scale)+accel*(h*h);
+            let predicted = now + (now - prev[i]) * (damp * scale) + accel * (h * h);
+            x[i] = predict(i, now, predicted, h);
             prev[i]=now;
             if !bounded(x[i]) {return false;}
         }
@@ -530,9 +542,550 @@ fn step_impl<const STYLED:bool,F,C>(guide:&mut Guide,root:Vec3,inertial_accel:Ve
     true
 }
 
+use crate::capsule::{project_guide, Capsule, CapsuleScratch, ProjectionConfig, ProjectionReport};
+use crate::contact::{stabilize_capsule_contact, ContactConfig, ContactReport, ContactScratch};
+
+/// One guide owned by one qualified pose stream. The adapter supplies roots and
+/// colliders in the same space and verifies generations and mesh contact before
+/// drawing. No retained reference to game memory or frame inputs.
+pub struct DrivenGuide {
+    guide: Guide,
+    last_pose: Vec<Vec3>,
+    saved_pose: Vec<Vec3>,
+    arc_fraction: Vec<f32>,
+    unprojected: Vec<Vec3>,
+    unstabilized: Vec<Vec3>,
+    saved_positions: Vec<Vec3>,
+    saved_previous: Vec<Vec3>,
+    saved_dt: Option<f32>,
+    swept: Vec<Capsule>,
+    projection_scratch: CapsuleScratch,
+    contact_scratch: ContactScratch,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DrivenReport {
+    pub substeps: u32,
+    pub samples: u32,
+    pub pair_checks: u32,
+    pub active_constraints: u32,
+    pub max_correction: f32,
+    pub max_residual_inward_speed: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DrivenError {
+    Invalid,
+    StaleRoot,
+    StalePose,
+    Capacity,
+    Surface(usize),
+    CorrectionLimit(usize),
+    VelocityLimit(usize),
+    Projection(usize, ProjectionReport),
+    Contact(usize, ContactReport),
+    Constraint(usize),
+}
+
+impl DrivenGuide {
+    fn parameterize(segments: &[f32], arc: &mut [f32]) {
+        let total: f32 = segments.iter().sum();
+        let mut length = 0.;
+        for (out, segment) in arc[1..].iter_mut().zip(segments) {
+            length += *segment;
+            *out = length / total;
+        }
+    }
+
+    /// Preallocate off the draw thread. Capacity refers to the complete set
+    /// of relevant capsules, never permission to drop excess colliders.
+    pub fn new(points: Vec<Vec3>, capsule_capacity: usize) -> Option<Self> {
+        let n = points.len();
+        let mut guide = Guide::default();
+        if capsule_capacity > 1_000_000 || !initialize(&mut guide, points) {
+            return None;
+        }
+        let mut arc_fraction = vec![0.; n];
+        Self::parameterize(&guide.stretch_targets, &mut arc_fraction);
+        Some(Self {
+            last_pose: guide.position.clone(),
+            saved_pose: guide.position.clone(),
+            arc_fraction,
+            unprojected: vec![Vec3::ZERO; n],
+            unstabilized: vec![Vec3::ZERO; n],
+            guide,
+            saved_positions: vec![Vec3::ZERO; n],
+            saved_previous: vec![Vec3::ZERO; n],
+            saved_dt: None,
+            swept: vec![Capsule::default(); capsule_capacity],
+            projection_scratch: CapsuleScratch::new(n),
+            contact_scratch: ContactScratch::new(n),
+        })
+    }
+
+    pub fn positions(&self) -> &[Vec3] { &self.guide.position }
+
+    /// Read-only integrator history for private exact replay checks.
+    pub(crate) fn history(&self) -> (&[Vec3], f32) {
+        (&self.guide.previous, self.guide.previous_dt)
+    }
+
+    /// Rebase the same topology at an authoritative pose after teleport or
+    /// discontinuity. A changed profile/topology needs a new guide.
+    pub fn reset(&mut self, points: &[Vec3]) -> bool {
+        let g = &mut self.guide;
+        if points.len() != g.rest.len() || !rest_ok(points) { return false; }
+        g.position.copy_from_slice(points);
+        g.previous.copy_from_slice(points);
+        g.rest.copy_from_slice(points);
+        g.previous_dt = 0.0;
+        for (d, p) in g.stretch_targets.iter_mut().zip(points.windows(2)) {
+            *d = (p[0] - p[1]).length();
+        }
+        for (d, p) in g.bend_targets.iter_mut().zip(points.windows(3)) {
+            *d = (p[0] - p[2]).length();
+        }
+        for (i, p) in points.windows(4).enumerate() {
+            g.shape_targets[i] = (p[0] - p[3]).length();
+            g.twist_targets[i] = torsion_data([p[0], p[1], p[2], p[3]]).map(|x| x.0);
+        }
+        Self::parameterize(&g.stretch_targets, &mut self.arc_fraction);
+        self.last_pose.copy_from_slice(points);
+        self.saved_dt = None;
+        true
+    }
+
+    /// Undo this guide's successful frame when a sibling guide, deformation
+    /// or full realized mesh check rejects. A failed step already rolls back.
+    pub fn rollback(&mut self) -> bool {
+        let Some(dt) = self.saved_dt.take() else { return false; };
+        std::mem::swap(&mut self.last_pose, &mut self.saved_pose);
+        std::mem::swap(&mut self.guide.position, &mut self.saved_positions);
+        std::mem::swap(&mut self.guide.previous, &mut self.saved_previous);
+        self.guide.previous_dt = dt;
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn step(&mut self, previous_root: Vec3, root: Vec3, inertia: Vec3,
+        capsules: &[Capsule], cfg: &Config, style: &StylePhysics, projection: &ProjectionConfig,
+    ) -> Result<DrivenReport, DrivenError> {
+        self.step_with_surfaces(previous_root, root, inertia, capsules, cfg, style, projection,
+            |_, _, _, _| true)
+    }
+
+    /// Sample the same linear pose interval for roots, surfaces and capsules.
+    /// Projection and relative velocity run at every physics substep. The
+    /// surface callback receives zero-based index, total, old and proposed
+    /// positions. It must preserve the root and reject unresolved motion.
+    /// Capsule projection can alter surface contact, so a separate complete
+    /// realized mesh proof remains mandatory after the guide solve.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_surfaces<F>(&mut self, previous_root: Vec3, root: Vec3, inertia: Vec3,
+        capsules: &[Capsule], cfg: &Config, style: &StylePhysics, projection: &ProjectionConfig,
+        surfaces: F,
+    ) -> Result<DrivenReport, DrivenError>
+    where F: FnMut(usize, usize, &[Vec3], &mut [Vec3]) -> bool {
+        self.step_with_contacts(previous_root, root, inertia, capsules, cfg, style, projection,
+            surfaces, |_, _, _, _, _, _| true)
+    }
+
+    /// The second callback stabilizes surface velocity in the sampled pose.
+    /// It must be idempotent once resolved. Recheck after any capsule impulse
+    /// so a later response cannot silently cancel an earlier constraint.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_with_contacts<F, C>(&mut self, previous_root: Vec3, root: Vec3, inertia: Vec3,
+        capsules: &[Capsule], cfg: &Config, style: &StylePhysics, projection: &ProjectionConfig,
+        surfaces: F, surface_velocity: C,
+    ) -> Result<DrivenReport, DrivenError>
+    where F: FnMut(usize, usize, &[Vec3], &mut [Vec3]) -> bool,
+          C: FnMut(usize, usize, &[Vec3], &mut [Vec3], f32, ContactConfig) -> bool {
+        self.advance(previous_root, root, inertia, capsules, cfg, style, projection,
+            surfaces, surface_velocity, None)
+    }
+
+    /// Absolute undeformed sampled world positions in guide order. Validate
+    /// non-root continuity too. Reset on discontinuities and replace the
+    /// guide whenever identity or topology changes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_posed<F, C>(&mut self, previous_pose: &[Vec3], current_pose: &[Vec3], inertia: Vec3,
+        capsules: &[Capsule], cfg: &Config, style: &StylePhysics, projection: &ProjectionConfig,
+        surfaces: F, surface_velocity: C,
+    ) -> Result<DrivenReport, DrivenError>
+    where F: FnMut(usize, usize, &[Vec3], &mut [Vec3]) -> bool,
+          C: FnMut(usize, usize, &[Vec3], &mut [Vec3], f32, ContactConfig) -> bool {
+        self.saved_dt = None;
+        if previous_pose != self.last_pose { return Err(DrivenError::StalePose); }
+        if current_pose.len() != previous_pose.len() || !rest_ok(current_pose) {
+            return Err(DrivenError::Invalid);
+        }
+        self.advance(previous_pose[0], current_pose[0], inertia, capsules, cfg, style, projection,
+            surfaces, surface_velocity, Some((previous_pose, current_pose)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn advance<F, C>(&mut self, previous_root: Vec3, root: Vec3, inertia: Vec3,
+        capsules: &[Capsule], cfg: &Config, style: &StylePhysics, projection: &ProjectionConfig,
+        mut surfaces: F, mut surface_velocity: C, pose: Option<(&[Vec3], &[Vec3])>,
+    ) -> Result<DrivenReport, DrivenError>
+    where F: FnMut(usize, usize, &[Vec3], &mut [Vec3]) -> bool,
+          C: FnMut(usize, usize, &[Vec3], &mut [Vec3], f32, ContactConfig) -> bool {
+        self.saved_dt = None;
+        if !bounded(root) || !bounded(inertia) || !config_ok(cfg) || !style_ok(style) {
+            return Err(DrivenError::Invalid);
+        }
+        if previous_root != self.guide.position[0] { return Err(DrivenError::StaleRoot); }
+        if capsules.len() > self.swept.len() { return Err(DrivenError::Capacity); }
+        self.saved_positions.copy_from_slice(&self.guide.position);
+        self.saved_previous.copy_from_slice(&self.guide.previous);
+        self.saved_pose.copy_from_slice(&self.last_pose);
+        self.saved_dt = Some(self.guide.previous_dt);
+        let count = ((cfg.dt / STEP_DT).ceil() as usize).max(1);
+        let sub = Config { dt: cfg.dt / count as f32, ..*cfg };
+        let friction = ContactConfig {
+            static_friction: style.static_friction,
+            dynamic_friction: style.dynamic_friction,
+            ..ContactConfig::from_projection(projection)
+        };
+        let mut out = DrivenReport::default();
+        let sample = |a: Vec3, b: Vec3, t: usize| {
+            if t == 0 { a } else if t == count { b }
+            else { a + (b - a) * (t as f32 / count as f32) }
+        };
+        for i in 0..count {
+            let swept = &mut self.swept[..capsules.len()];
+            for (s, c) in swept.iter_mut().zip(capsules) {
+                *s = Capsule {
+                    previous_a: sample(c.previous_a, c.current_a, i),
+                    previous_b: sample(c.previous_b, c.current_b, i),
+                    current_a: sample(c.previous_a, c.current_a, i + 1),
+                    current_b: sample(c.previous_b, c.current_b, i + 1),
+                    radius: c.radius,
+                };
+            }
+            let anchor = sample(previous_root, root, i + 1);
+            let mut projection_error = None;
+            let mut contact_error = None;
+            let ok = integrate::<true, _, _, _>(
+                &mut self.guide, anchor, inertia, &[], &sub, Some(style),
+                Some(|old: &[Vec3], x: &mut [Vec3]| {
+                    self.unprojected.copy_from_slice(x);
+                    if !surfaces(i, count, old, x) || x[0] != anchor {
+                        projection_error = Some(DrivenError::Surface(i));
+                        return false;
+                    }
+                    // Bound the surface response and total correction even
+                    // when two contact solvers push in different directions.
+                    let peak = |corrected: &[Vec3]| corrected.iter().zip(&self.unprojected)
+                        .map(|(&a, &b)| bounded_norm(a - b)).fold(0., f32::max);
+                    let surface_delta = peak(x);
+                    if surface_delta > projection.max_correction {
+                        projection_error = Some(DrivenError::CorrectionLimit(i));
+                        return false;
+                    }
+                    let p = project_guide(old, x, swept, projection, &mut self.projection_scratch);
+                    if !p.accepted() {
+                        projection_error = Some(DrivenError::Projection(i, p));
+                        return false;
+                    }
+                    out.samples += p.samples;
+                    let total = if surface_delta > 0. { peak(x) } else { p.max_correction };
+                    if total > projection.max_correction {
+                        projection_error = Some(DrivenError::CorrectionLimit(i));
+                        return false;
+                    }
+                    out.max_correction = out.max_correction.max(p.max_correction).max(total).max(surface_delta);
+                    true
+                }),
+                Some(|x: &[Vec3], history: &mut [Vec3], h| {
+                    self.unstabilized.copy_from_slice(history);
+                    let exceeds_limit = |updated: &[Vec3]| updated.iter().zip(&self.unstabilized)
+                        .any(|(&a, &b)| bounded_norm(a - b) > friction.max_velocity_change * h);
+                    for _ in 0..=friction.iterations {
+                        if !surface_velocity(i, count, x, history, h, friction) {
+                            contact_error = Some(DrivenError::Surface(i));
+                            return false;
+                        }
+                        if exceeds_limit(history) {
+                            contact_error = Some(DrivenError::VelocityLimit(i));
+                            return false;
+                        }
+                        let c = stabilize_capsule_contact(x, history, swept, sub.dt, h,
+                            &friction, &mut self.contact_scratch);
+                        if !c.accepted() {
+                            contact_error = Some(DrivenError::Contact(i, c));
+                            return false;
+                        }
+                        out.pair_checks += c.pair_checks;
+                        if c.max_velocity_change != 0. && exceeds_limit(history) {
+                            contact_error = Some(DrivenError::VelocityLimit(i));
+                            return false;
+                        }
+                        if c.max_velocity_change == 0.0 {
+                            out.active_constraints += c.active_constraints;
+                            out.max_residual_inward_speed = out.max_residual_inward_speed.max(c.max_residual_inward_speed);
+                            return true;
+                        }
+                    }
+                    contact_error = Some(DrivenError::Constraint(i));
+                    false
+                }),
+                |j, now, predicted, h| {
+                    let Some((before, after)) = pose else { return predicted; };
+                    let a = sample(before[j], after[j], i);
+                    let b = sample(before[j], after[j], i + 1);
+                    // Implicit damped attachment to the moving rest shape.
+                    // Taper by arc length. Relative damping preserves uniform
+                    // co-motion. Enforce shape and contacts after prediction.
+                    let proximal = 1. - self.arc_fraction[j];
+                    let omega = (12. + 36. * proximal * proximal)
+                        * (style.inverse_mass_scale / style.bend_scale.max(0.1)).sqrt();
+                    let wh = omega * h;
+                    let spring = wh * wh;
+                    let drag = 1.4 * wh;
+                    predicted + ((b - predicted) * spring
+                        + ((b - a) - (predicted - now)) * drag) / (1. + spring + drag)
+                },
+            );
+            if !ok {
+                self.rollback();
+                return Err(projection_error.or(contact_error).unwrap_or(DrivenError::Constraint(i)));
+            }
+            out.substeps += 1;
+        }
+        if let Some((_, current)) = pose {
+            self.last_pose.copy_from_slice(current);
+        } else {
+            let delta = root - previous_root;
+            for p in &mut self.last_pose { *p += delta; }
+            self.last_pose[0] = root;
+        }
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn driven_fixture() -> (DrivenGuide, Config, StylePhysics, ProjectionConfig, Capsule) {
+        let g = DrivenGuide::new(vec![Vec3::ZERO, Vec3::new(0., 0., -0.1),
+            Vec3::new(0., 0., -0.2)], 1).unwrap();
+        let cfg = Config { gravity: 0., dt: 1. / 60., ..Config::default() };
+        let style = StylePhysics::for_kind(SolverStyle::LongDrape);
+        let p = ProjectionConfig { margin: 0., ..ProjectionConfig::default() };
+        let tip = |x| Vec3::new(x, 0., -0.2);
+        let hand = Capsule { previous_a: tip(-0.032), previous_b: tip(-0.032),
+            current_a: tip(-0.022), current_b: tip(-0.022), radius: 0.03 };
+        (g, cfg, style, p, hand)
+    }
+
+    #[test]
+    fn driven_contact_changes_motion_and_rejects_cross_instance_history() {
+        let (mut g, cfg, style, p, mut hand) = driven_fixture();
+        let z = Vec3::ZERO;
+        let rest = g.positions().to_vec();
+        let report = g.step(z, z, z, &[hand], &cfg, &style, &p).unwrap();
+        assert_eq!(report.substeps, 2);
+        assert!(report.samples > 0 && report.active_constraints > 0, "{report:?}");
+        assert!(g.positions()[2].x >= 0.0079);
+        assert_eq!(g.positions()[0], z);
+        assert!(g.rollback());
+        assert!(!g.rollback());
+        assert_eq!(g.positions(), rest);
+        assert_eq!(g.guide.previous, rest);
+        hand.current_a = hand.previous_a;
+        hand.current_b = hand.previous_b;
+        g.step(z, z, z, &[hand], &cfg, &style, &p).unwrap();
+        assert_eq!(g.positions(), rest);
+        assert_eq!(g.step(hand.previous_a, z, z, &[hand], &cfg, &style, &p), Err(DrivenError::StaleRoot));
+        assert_eq!(g.step(z, z, z, &[hand, hand], &cfg, &style, &p), Err(DrivenError::Capacity));
+    }
+
+    #[test]
+    fn driven_late_surface_failure_restores_entire_frame() {
+        let (mut g, cfg, style, p, hand) = driven_fixture();
+        let z = Vec3::ZERO;
+        let rest = g.positions().to_vec();
+        let mut calls = 0;
+        let r = g.step_with_contacts(z, z, z, &[hand], &cfg, &style, &p,
+            |i, n, prev, _| {
+                assert_eq!(n, 2);
+                if i == 1 { assert!(prev[2].x > 0.); }
+                calls += 1;
+                true
+            },
+            |i, _, _, _, h, c| {
+                assert_eq!(h, STEP_DT);
+                assert_eq!(c.dynamic_friction, style.dynamic_friction);
+                i == 0
+            });
+        assert_eq!(r, Err(DrivenError::Surface(1)));
+        assert_eq!(calls, 2);
+        assert_eq!(g.positions(), rest);
+        assert_eq!(g.guide.previous, rest);
+        assert_eq!(g.guide.previous_dt, 0.);
+        assert!(!g.rollback());
+    }
+
+    #[test]
+    fn driven_posed_render_schedules_and_discontinuities() {
+        // Metre fixture, R = 100 mm. Same smooth root motion, identical
+        // physical time sampled at 720 Hz ticks and compared at 120 Hz.
+        let pose = |tick: usize| {
+            let x = 0.01 * (std::f32::consts::TAU * tick as f32 / 720.).sin();
+            [Vec3::new(x, 0., 0.), Vec3::new(x, 0., -0.1), Vec3::new(x, 0., -0.2)]
+        };
+        let trace = |schedule: &[usize]| {
+            let (_, mut cfg, style, p, _) = driven_fixture();
+            cfg.gravity = 9.81;
+            let mut g = DrivenGuide::new(pose(0).to_vec(), 0).unwrap();
+            let mut trace = Vec::new();
+            let mut tick = 0;
+            let mut next = 6;
+            for &delta in schedule.iter().cycle() {
+                let end = (tick + delta).min(720 * 4);
+                let old_tip = g.positions()[2];
+                cfg.dt = (end - tick) as f32 / 720.;
+                g.step_posed(&pose(tick), &pose(end), Vec3::ZERO, &[], &cfg, &style, &p,
+                    |_, _, _, _| true, |_, _, _, _, _, _| true).unwrap();
+                assert_eq!(g.positions()[0], pose(end)[0]);
+                for edge in g.positions().windows(2) {
+                    assert!(((edge[1] - edge[0]).length() - 0.1).abs() <= 0.005);
+                }
+                while next <= end {
+                    let t = (next - tick) as f32 / (end - tick) as f32;
+                    trace.push(old_tip + (g.positions()[2] - old_tip) * t);
+                    next += 6;
+                }
+                tick = end;
+                if tick == 720 * 4 { break; }
+            }
+            let before = g.positions().to_vec();
+            for dt in [0., 1., f32::NAN] {
+                cfg.dt = dt;
+                assert_eq!(g.step_posed(&pose(tick), &pose(tick), Vec3::ZERO, &[], &cfg, &style, &p,
+                    |_, _, _, _| true, |_, _, _, _, _, _| true), Err(DrivenError::Invalid));
+                assert_eq!(g.positions(), before);
+            }
+            let teleported = pose(tick).map(|v| v + Vec3::new(5., 3., 1.));
+            assert!(g.reset(&teleported));
+            assert_eq!(g.positions(), teleported);
+            assert_eq!(g.guide.previous, teleported);
+            trace
+        };
+        let baseline = trace(&[6]);
+        assert_eq!(baseline.len(), 480);
+        for schedule in [&[48][..], &[24], &[12], &[6], &[5], &[6, 8, 15, 4, 20, 10]] {
+            let actual = trace(schedule);
+            assert_eq!(actual.len(), baseline.len());
+            let mse = actual.iter().zip(&baseline).map(|(&a, &b)| (a - b).dot(a - b))
+                .sum::<f32>() / baseline.len() as f32;
+            eprintln!("ticks {schedule:?}, RMS {} mm", mse.sqrt() * 1000.);
+            assert!(mse.sqrt() <= 0.001);
+        }
+    }
+
+    #[test]
+    fn driven_rejects_excess_surface_correction_and_velocity() {
+        let (mut g, cfg, style, mut p, _) = driven_fixture();
+        p.max_correction = 0.001;
+        let z = Vec3::ZERO;
+        let old = g.positions().to_vec();
+        let result = g.step_with_surfaces(z, z, z, &[], &cfg, &style, &p,
+            |_, _, _, x| { x[2].x += 0.002; true });
+        assert_eq!(result, Err(DrivenError::CorrectionLimit(0)));
+        let result = g.step_with_contacts(z, z, z, &[], &cfg, &style, &p,
+            |_, _, _, _| true, |_, _, _, prev, h, c| {
+                prev[2].x += h * (c.max_velocity_change + 1.);
+                true
+            });
+        assert_eq!(result, Err(DrivenError::VelocityLimit(0)));
+        assert_eq!(g.positions(), old);
+        assert_eq!(g.guide.previous, old);
+    }
+
+    #[test]
+    fn driven_posed_rotation_lags_settles_and_rejects_stale_nonroot() {
+        let (mut g, cfg, style, p, _) = driven_fixture();
+        let old = g.positions().to_vec();
+        let new: Vec<_> = old.iter().map(|v| Vec3::new(-0.28 * v.z, 0., 0.96 * v.z)).collect();
+        let step = |g: &mut DrivenGuide, a: &[Vec3], b: &[Vec3]| {
+            g.step_posed(a, b, Vec3::ZERO, &[], &cfg, &style, &p,
+                |_, _, _, _| true, |_, _, _, _, _, _| true)
+        };
+        step(&mut g, &old, &new).unwrap();
+        assert_eq!(g.positions()[0], old[0]);
+        let lag = g.positions()[2].x;
+        assert!(lag > 0. && lag < new[2].x);
+        assert!(g.rollback());
+        assert_eq!(g.positions(), old);
+        step(&mut g, &old, &new).unwrap();
+        assert_eq!(g.positions()[2].x, lag);
+        assert_eq!(step(&mut g, &old, &new), Err(DrivenError::StalePose));
+        for _ in 0..180 { step(&mut g, &new, &new).unwrap(); }
+        assert!((g.positions()[2] - new[2]).length() < 0.0005, "{:?}", g.positions());
+        assert!(g.reset(&old));
+        step(&mut g, &old, &old).unwrap();
+        assert_eq!(g.positions(), old);
+    }
+
+    #[test]
+    fn driven_resting_contact_is_stable_without_normal_bounce() {
+        let (mut g, mut cfg, style, p, mut hand) = driven_fixture();
+        let z = Vec3::ZERO;
+        cfg.dt = STEP_DT;
+        hand.current_a.x = -hand.radius;
+        hand.current_b = hand.current_a;
+        hand.previous_a = hand.current_a;
+        hand.previous_b = hand.current_b;
+        let mut max_gap = 0f32;
+        let mut peak = 0f32;
+        for _ in 0..600 {
+            let report = g.step(z, z, Vec3::new(-2., 0., 0.), &[hand], &cfg, &style, &p).unwrap();
+            let tip = g.positions()[2];
+            let gap = (tip - hand.current_a).length() - hand.radius;
+            assert!(gap >= -p.tolerance);
+            max_gap = max_gap.max(gap);
+            peak = peak.max((tip.x - g.guide.previous[2].x) / cfg.dt);
+            assert!(report.max_residual_inward_speed <= 0.001);
+        }
+        assert!(max_gap < 0.0003, "resting gap {max_gap}");
+        assert!(peak < 0.002, "rebound {peak}");
+    }
+
+    #[test]
+    fn driven_large_contact_set_checks_even_last_collider() {
+        let (base, cfg, style, p, hand) = driven_fixture();
+        let mut g = DrivenGuide::new(base.positions().to_vec(), 80).unwrap();
+        let z = Vec3::ZERO;
+        let remote = Vec3::new(1., 0., 0.);
+        let mut caps = [Capsule { previous_a: remote, previous_b: remote,
+            current_a: remote, current_b: remote, radius: 0.01 }; 80];
+        caps[79] = hand;
+        let report = g.step(z, z, z, &caps, &cfg, &style, &p).unwrap();
+        assert!(report.active_constraints > 0 && g.positions()[2].x >= 0.0079);
+    }
+
+    #[test]
+    fn driven_reset_and_subframe_replay_match() {
+        let (mut g, cfg, style, p, hand) = driven_fixture();
+        let z = Vec3::ZERO;
+        let rest = g.positions().to_vec();
+        g.step(z, z, z, &[hand], &cfg, &style, &p).unwrap();
+        let expected = g.positions().to_vec();
+        let history = g.guide.previous.clone();
+        assert!(!g.reset(&[z, z, z]));
+        assert_eq!(g.positions(), expected);
+        assert!(g.reset(&rest));
+        let mid = hand.previous_a + (hand.current_a - hand.previous_a) * 0.5;
+        for c in [Capsule { current_a: mid, current_b: mid, ..hand },
+                  Capsule { previous_a: mid, previous_b: mid, ..hand }] {
+            g.step(z, z, z, &[c], &Config { dt: STEP_DT, ..cfg }, &style, &p).unwrap();
+        }
+        assert_eq!(g.positions(), expected);
+        assert_eq!(g.guide.previous, history);
+    }
     fn chain(n: usize) -> Guide {
         let mut g=Guide::default();
         assert!(initialize(&mut g,(0..n).map(|i| Vec3::new(0.0,0.0,-0.1*i as f32)).collect()));

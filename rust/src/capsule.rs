@@ -6,6 +6,7 @@
 //! contract; supply more samples for such motion. A failed/uncertain solve
 //! requires the adapter to use its original static/vanilla deformation.
 use crate::solver::Vec3;
+use crate::runtime::HairIdentity;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -15,6 +16,90 @@ pub struct Capsule {
     pub current_a: Vec3,
     pub current_b: Vec3,
     pub radius: f32,
+}
+
+/// Ordinals are unique within a qualified hair instance. A coincident
+/// hairstyle on a different Sim is still an independent contact source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HairGuideKey {
+    pub hair: HairIdentity,
+    pub ordinal: u32,
+}
+
+impl HairGuideKey {
+    fn valid(self) -> bool {
+        let h = self.hair;
+        h.sim != 0 && h.mesh != 0 && h.rig != 0 && h.instance_generation != 0
+            && h.device_generation != 0 && h.lot_generation != 0
+    }
+    /// Stable ordering for prequalified neighboring guides. Reject duplicate
+    /// source ordinals and two generations of the same mesh in one interval.
+    pub fn order(self) -> (u64, u64, u32) {
+        (self.hair.sim, self.hair.mesh, self.ordinal)
+    }
+}
+
+/// Peer positions must be the realized poses of the same guide for both
+/// ticks, in the receiving guide's frame. Each radius encloses one segment's
+/// modeled volume. Use the receiving guide's thickness as projection margin.
+#[derive(Clone, Copy, Debug)]
+pub struct HairSweep<'a> {
+    pub key: HairGuideKey,
+    pub ticks: [u64; 2],
+    pub previous: &'a [Vec3],
+    pub current: &'a [Vec3],
+    pub radii: &'a [f32],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HairContactError { Identity, Stale, Geometry, Capacity, Order }
+
+/// Append to the complete body/environment capsule set in preallocated
+/// storage. A rejected batch leaves it unchanged. Pass the combined slice
+/// to DrivenGuide::step_posed and retain it through mesh contact validation.
+/// This is directed contact against already resolved neighbors. The caller
+/// must schedule dependencies, exclude shared authored anchor regions and
+/// invalidate this solve if a peer subsequently rolls back or changes.
+pub fn append_hair_capsules(
+    output: &mut Vec<Capsule>, target: HairGuideKey, ticks: [u64; 2], neighbors: &[HairSweep<'_>],
+) -> Result<usize, HairContactError> {
+    use HairContactError::*;
+    if !target.valid() { return Err(Identity); }
+    if ticks[0] >= ticks[1] { return Err(Stale); }
+    let mut prior: Option<HairGuideKey> = None;
+    let mut remaining = output.capacity() - output.len();
+    for peer in neighbors {
+        let key = peer.key;
+        if !key.valid() || key.order() == target.order() { return Err(Identity); }
+        if peer.ticks != ticks || key.hair.lot_generation != target.hair.lot_generation
+            || key.hair.device_generation != target.hair.device_generation { return Err(Stale); }
+        if let Some(last) = prior {
+            if last.order() >= key.order() { return Err(Order); }
+        }
+        for other in [Some(target), prior].into_iter().flatten() {
+            let (a, b) = (key.hair, other.hair);
+            if a.sim == b.sim && (a.rig != b.rig || a.outfit != b.outfit
+                || a.occult_form != b.occult_form || (a.mesh == b.mesh && a != b)) {
+                return Err(Stale);
+            }
+        }
+        prior = Some(key);
+        let n = peer.previous.len();
+        if !(2..=4096).contains(&n) || peer.current.len() != n || peer.radii.len() != n - 1
+            || !peer.previous.iter().chain(peer.current).copied().all(bounded)
+            || !peer.radii.iter().all(|&r| r > 0. && r <= 1e5) { return Err(Geometry); }
+        remaining = remaining.checked_sub(n - 1).ok_or(Capacity)?;
+    }
+    let start = output.len();
+    for peer in neighbors {
+        for (i, &radius) in peer.radii.iter().enumerate() {
+            output.push(Capsule {
+                previous_a: peer.previous[i], previous_b: peer.previous[i + 1],
+                current_a: peer.current[i], current_b: peer.current[i + 1], radius,
+            });
+        }
+    }
+    Ok(output.len() - start)
 }
 
 #[repr(C)]
@@ -301,7 +386,8 @@ pub fn project_guide(previous:&[Vec3],candidate:&mut[Vec3],capsules:&[Capsule],
     let mut budget=Budget{used:0,max:cfg.max_samples};
     let n=candidate.len();
     if !(2..=4096).contains(&n)||previous.len()!=n||scratch.work.len()!=n||
-        capsules.len()>64||!valid_config(cfg)||!capsules.iter().all(capsule_ok)||
+        !valid_config(cfg)||capsules.len()>cfg.max_samples.max(64) as usize||
+        !capsules.iter().all(capsule_ok)||
         !previous.iter().chain(candidate.iter()).all(|&v|bounded(v)) {
         return report(ProjectionStatus::Invalid,0.0,0.0,&budget,0);
     }
@@ -382,6 +468,65 @@ pub(crate) fn current_contact_geometry(p:Vec3,q:Vec3,c:&Capsule)->CurrentContact
 mod tests {
     use super::*;
     fn v(x:f32,y:f32,z:f32)->Vec3 {Vec3::new(x,y,z)}
+    fn hair(sim: u64, ordinal: u32) -> HairGuideKey {
+        HairGuideKey { hair: HairIdentity { sim, mesh: 2, rig: 3, material: 4,
+            outfit: 5, occult_form: 0, lot_generation: 6, device_generation: 7,
+            instance_generation: 8, lod: 0 }, ordinal }
+    }
+
+    #[test]
+    fn neighboring_hair_moves_tip_with_identical_skin_animation() {
+        use crate::solver::{Config, DrivenGuide, SolverStyle, StylePhysics};
+        let z = Vec3::ZERO;
+        let rest = [z, v(0., 0., -0.1), v(0., 0., -0.2)];
+        let previous = [v(-0.012, -0.03, -0.2), v(-0.012, 0.03, -0.2)];
+        let current = [v(-0.006, -0.03, -0.2), v(-0.006, 0.03, -0.2)];
+        let mut caps = Vec::with_capacity(2);
+        caps.push(stationary(v(1., 0., 0.), v(1., 0., 1.), 0.1));
+        let address = caps.as_ptr();
+        let mut run = |key, points: &[Vec3]| {
+            caps.truncate(1);
+            let peer = HairSweep { key, ticks: [13, 14], previous: &previous, current: points,
+                radii: &[0.008] };
+            assert_eq!(append_hair_capsules(&mut caps, hair(1, 0), [13, 14], &[peer]), Ok(1));
+            assert_eq!(caps.as_ptr(), address);
+            assert_eq!(caps.len(), 2);
+            let mut g = DrivenGuide::new(rest.to_vec(), caps.len()).unwrap();
+            let cfg = Config { gravity: 0., ..Config::default() };
+            let style = StylePhysics::for_kind(SolverStyle::Loose);
+            let p = ProjectionConfig { margin: 0.002, ..ProjectionConfig::default() };
+            let r = g.step_posed(&rest, &rest, z, &caps, &cfg, &style, &p,
+                |_, _, _, _| true, |_, _, _, _, _, _| true).unwrap();
+            assert_eq!(g.positions()[0], z);
+            check_sweep(&rest, g.positions(), &caps[1], p.margin, p.tolerance);
+            (r.active_constraints, g.positions()[2].x)
+        };
+        assert_eq!(run(hair(2, 0), &previous), (0, 0.));
+        let pushed = run(hair(2, 0), &current);
+        assert!(pushed.0 > 0 && pushed.1 >= 0.0039, "{pushed:?}");
+        assert_eq!(pushed, run(hair(1, 1), &current));
+    }
+
+    #[test]
+    fn neighboring_hair_rejects_stale_self_invalid_and_incomplete_batches() {
+        use HairContactError::*;
+        let points = [Vec3::ZERO, v(0., 0., 0.1)];
+        let peer = HairSweep { key: hair(2, 0), ticks: [1, 2], previous: &points, current: &points,
+            radii: &[0.001] };
+        let mut caps = Vec::with_capacity(2);
+        caps.push(Capsule::default());
+        let target = hair(1, 0);
+        for (bad, err) in [
+            (HairSweep { key: target, ..peer }, Identity),
+            (HairSweep { ticks: [2, 3], ..peer }, Stale),
+            (HairSweep { key: hair(3, 0), radii: &[f32::NAN], ..peer }, Geometry),
+            (HairSweep { key: hair(3, 0), ..peer }, Capacity),
+            (peer, Order),
+        ] {
+            assert_eq!(append_hair_capsules(&mut caps, target, [1, 2], &[peer, bad]), Err(err));
+            assert_eq!(caps, [Capsule::default()]);
+        }
+    }
     fn stationary(a:Vec3,b:Vec3,radius:f32)->Capsule {
         Capsule{previous_a:a,previous_b:b,current_a:a,current_b:b,radius}
     }

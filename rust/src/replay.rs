@@ -5,6 +5,8 @@ use crate::{capsule::{self,Capsule,CapsuleScratch,ProjectionConfig,ProjectionSta
     runtime::HairIdentity,solver::{self,Config,Guide,Sphere,Vec3}};
 use std::{sync::{Arc,mpsc::{self,Receiver,SyncSender,TryRecvError}},thread::{self,JoinHandle}};
 
+pub mod posed;
+
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum ReplaySource { Synthetic, ExternalCapture([u8;32]) }
 #[derive(Debug,Clone)]
@@ -43,8 +45,24 @@ impl StepReport {
     }
     pub fn all_accepted(self)->bool {self.attempted!=0 && self.attempted==self.accepted}
 }
-#[derive(Debug,Clone,PartialEq)]
+#[derive(Debug,Clone)]
 pub struct GuideState { pub identity:HairIdentity, pub guide_ordinal:u32, pub positions:Vec<Vec3>, pub previous:Vec<Vec3> }
+// Replay equality is byte-exact for floats, including signed zero. Comparing
+// Vec3 normally would silently accept sign changes in the output trajectory.
+impl PartialEq for GuideState {
+    fn eq(&self, other: &Self) -> bool {
+        fn same(a: &[Vec3], b: &[Vec3]) -> bool {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| {
+                x.x.to_bits() == y.x.to_bits() &&
+                x.y.to_bits() == y.y.to_bits() &&
+                x.z.to_bits() == y.z.to_bits()
+            })
+        }
+        self.identity == other.identity && self.guide_ordinal == other.guide_ordinal &&
+            same(&self.positions, &other.positions) && same(&self.previous, &other.previous)
+    }
+}
+impl Eq for GuideState {}
 struct GuideWork { identity:HairIdentity, ordinal:u32, guide:Guide, scratch:CapsuleScratch }
 fn make_guides(specs:&[GuideSpec])->Result<Vec<GuideWork>,ReplayError>{
     if specs.is_empty(){return Err(ReplayError::EmptyScene);}
@@ -130,17 +148,34 @@ impl Drop for Lane {
 /// coupled guide-guide/contact constraints until their partition is qualified.
 /// The render thread must never construct/drop/wait/snapshot this object.
 pub struct ParallelReplay {
+    local:Vec<GuideWork>,
     lanes:Vec<Lane>,count:usize,tick:u64,pending:Vec<Option<StepReport>>,active:bool,broken:bool,
 }
 impl ParallelReplay {
     pub fn new(specs:&[GuideSpec],workers:usize)->Result<Self,ReplayError>{
-        let count=specs.len();let mut guides=make_guides(specs)?.into_iter();
+        Self::with_policy(specs,workers,false)
+    }
+    /// Simulation worker only. Overlap worker wakeup with useful local work.
+    /// Never call submit on this instance from a game or render thread.
+    /// Use new for a fully asynchronous submit.
+    pub fn for_worker(specs:&[GuideSpec],workers:usize)->Result<Self,ReplayError>{
+        Self::with_policy(specs,workers,true)
+    }
+    fn with_policy(specs:&[GuideSpec],workers:usize,adaptive:bool)->Result<Self,ReplayError>{
+        let count=specs.len();
+        let mut guides=make_guides(specs)?.into_iter();
         // Explicit bounded allocation; this is not a guide or actor work cap.
         let available=thread::available_parallelism().map(|n|n.get()).unwrap_or(1);
-        let worker_count=workers.max(1).min(count).min(available);
+        let capacity=workers.max(1).min(count).min(available);
+        // Only the partition changes for a small single-actor roster.
+        // Give the helper one fewer guide to cover its wakeup latency.
+        let small=adaptive && count<=16 &&
+            specs.iter().all(|s|s.identity.sim==specs[0].identity.sim && s.rest.len()<=8);
+        let worker_count=if small {usize::from(capacity>1 && count>=4)} else {capacity};
+        let remote=if small {(count-1)/2} else {count};
         let mut lanes=Vec::with_capacity(worker_count);let mut start=0;
         for lane in 0..worker_count {
-            let n=count/worker_count+(lane<count%worker_count) as usize;
+            let n=remote/worker_count+(lane<remote%worker_count) as usize;
             let mut owned=guides.by_ref().take(n).collect::<Vec<_>>();let begin=start;start+=n;
             let (tx,rx)=mpsc::sync_channel(1);let (out,reply)=mpsc::sync_channel(1);
             let worker=thread::Builder::new().name(format!("hair-replay-{lane}")).spawn(move||{
@@ -152,9 +187,11 @@ impl ParallelReplay {
             }).map_err(|_|ReplayError::WorkerUnavailable)?;
             lanes.push(Lane{sender:tx,receiver:reply,thread:Some(worker)});
         }
-        Ok(Self{lanes,count,tick:0,pending:vec![None;worker_count],active:false,broken:false})
+        let local=guides.collect::<Vec<_>>();
+        let slots=worker_count+usize::from(!local.is_empty());
+        Ok(Self{local,lanes,count,tick:0,pending:vec![None;slots],active:false,broken:false})
     }
-    pub fn workers(&self)->usize{self.lanes.len()}
+    pub fn workers(&self)->usize{self.pending.len()}
     /// Backpressure is returned explicitly; caller retains the Arc and must not
     /// discard a fixed step. No drop/replacement of an in-flight input.
     pub fn submit(&mut self,frame:&Arc<ReplayFrame>)->Result<(),ReplayError>{
@@ -164,6 +201,10 @@ impl ParallelReplay {
         self.pending.fill(None);self.active=true;
         for lane in &self.lanes {
             if lane.sender.try_send(Command::Step(Arc::clone(frame))).is_err(){self.broken=true;return Err(ReplayError::WorkerUnavailable);}
+        }
+        if !self.local.is_empty() {
+            let start=self.count-self.local.len();
+            self.pending[self.lanes.len()]=Some(step_range(&mut self.local,start,frame));
         }
         Ok(())
     }
@@ -193,6 +234,7 @@ impl ParallelReplay {
         for lane in &self.lanes {if lane.sender.send(Command::Snapshot).is_err(){self.broken=true;return Err(ReplayError::WorkerUnavailable);}}
         let mut all=Vec::with_capacity(self.count);
         for lane in &self.lanes {match lane.receiver.recv(){Ok(Reply::Snapshot(mut states))=>all.append(&mut states),_=>{self.broken=true;return Err(ReplayError::WorkerPanicked);}}}
+        if !self.local.is_empty(){all.extend(snapshot(&self.local));}
         Ok(all)
     }
 }
@@ -306,6 +348,44 @@ mod tests {
         inputs:(0..n).map(|k|GuideInput{root:Vec3::new(k as f32,0.,0.),inertial_accel:Vec3::new((i as f32*0.07).sin(),0.,0.),collider_set:0}).collect(),
         collider_sets:vec![ColliderSet{spheres:vec![Sphere{center:Vec3::new(collider_x,0.,-0.20),radius:0.025}].into_boxed_slice(),capsules:Box::new([])}].into_boxed_slice(),
         config:Config::default(),projection:ProjectionConfig::default()})}
+    #[test]
+    fn signed_zero_changes_in_trajectory_are_detected() {
+        let state=SequentialReplay::new(&specs()).unwrap().states();
+        let mut altered=state.clone();
+        altered[0].previous[0].y=-0.0;
+        assert_ne!(state,altered);
+        altered[0].previous[0].y=0.0;
+        altered[0].positions[0].y=-0.0;
+        assert_ne!(state,altered);
+    }
+    #[test]
+    fn single_actor_owner_participation_preserves_work_and_order() {
+        for (count, nodes, workers) in [(1,3,4),(5,4,4),(16,8,1),(16,8,4),(17,8,4),(16,9,4)] {
+            let specs=(0..count).map(|i|GuideSpec{
+                identity:key(5), guide_ordinal:i as u32,
+                rest:(0..nodes).map(|n|Vec3::new(i as f32,0.,-0.1*n as f32)).collect()
+            }).collect::<Vec<_>>();
+            let mut scheduled=ParallelReplay::for_worker(&specs,workers).unwrap();
+            let mut reference=SequentialReplay::new(&specs).unwrap();
+            assert_eq!(!scheduled.local.is_empty(),count<=16 && nodes<=8);
+            assert_eq!(scheduled.states_worker().unwrap(),reference.states());
+            assert_eq!(scheduled.submit(&frame(0,count-1,9.)),Err(ReplayError::InvalidFrame));
+            for tick in 0..20 {
+                let mut input=frame(tick,count,0.04);
+                if tick==5 { Arc::make_mut(&mut input).inputs[count-1].root.x=f32::NAN; }
+                let expected=reference.step(&input).unwrap();
+                scheduled.submit(&input).unwrap();
+                assert_eq!(scheduled.submit(&input),Err(ReplayError::Busy));
+                assert_eq!(scheduled.states_worker(),Err(ReplayError::Busy));
+                let report=scheduled.try_complete().unwrap().or_else(||scheduled.wait_complete().unwrap());
+                assert_eq!(report,Some(expected));
+                assert_eq!(scheduled.try_complete().unwrap(),None);
+                assert_eq!(scheduled.states_worker().unwrap(),reference.states());
+            }
+        }
+        assert!(matches!(ParallelReplay::for_worker(&[],4),Err(ReplayError::EmptyScene)));
+        assert!(ParallelReplay::for_worker(&specs(),4).unwrap().local.is_empty());
+    }
     #[test]
     fn portable_capture_roundtrip_preserves_actual_inputs_and_replay_state(){
         let specs=specs();let mut frames=(0..6).map(|i|frame(i,specs.len(),20.)).collect::<Vec<_>>();

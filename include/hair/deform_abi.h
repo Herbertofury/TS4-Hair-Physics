@@ -12,6 +12,9 @@ typedef struct thp_pose_key_v1 {
 } thp_pose_key_v1;
 typedef struct thp_deform_vec3_v1 {float x,y,z;} thp_deform_vec3_v1;
 /* Creation/recurring application/release must occur on the same worker thread.
+ * The adapter must qualify bindings for the first call. The first successful
+ * apply binds the plan to every key field except pose_generation, plus the
+ * guide count. Create a fresh plan for a different owner or guide layout.
  * Original buffers are read-only. Output must be distinct and valid.
  * Proof bits: 1 patch, 2 renderer, 4 hair draw, 8 pose/morph, 16 ownership,
  * 32 body physics present, 64 body physics interop verified.
