@@ -50,6 +50,7 @@ pub struct PosedInstance {
     source_vertices: Box<[Vec3]>,
     follower_links: Box<[usize]>,
     triangles: Vec<[u32; 3]>,
+    shading_pairs: Box<[u8]>,
     guides: Vec<DrivenGuide>,
     previous: Vec<Vec3>,
     native: Vec<Vec3>,
@@ -252,6 +253,7 @@ impl PosedInstance {
             follower_links: follower_links(vertices,&layout.vertex_bindings),
             layout,
             source_vertices: vertices.into(),
+            shading_pairs: crate::post_skin::shading_masks(&triangles, vertices.len()),
             triangles,
             guides,
             native: previous.clone(),
@@ -278,6 +280,7 @@ impl PosedInstance {
         self.certificate?;
         Some((&self.scratch, &self.current, &self.triangles))
     }
+    pub(crate) fn shading_pairs(&self) -> &[u8] { &self.shading_pairs }
     pub(crate) fn stream_data(
         &self,
     ) -> (

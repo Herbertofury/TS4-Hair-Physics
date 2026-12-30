@@ -717,6 +717,7 @@ pub struct DrivenGuide {
     arc_fraction: Vec<f32>,
     unprojected: Vec<Vec3>,
     unstabilized: Vec<Vec3>,
+    surface_recheck: Vec<Vec3>,
     saved_positions: Vec<Vec3>,
     saved_previous: Vec<Vec3>,
     saved_dt: Option<f32>,
@@ -776,6 +777,7 @@ impl DrivenGuide {
             arc_fraction,
             unprojected: vec![Vec3::ZERO; n],
             unstabilized: vec![Vec3::ZERO; n],
+            surface_recheck: vec![Vec3::ZERO; n],
             guide,
             saved_positions: vec![Vec3::ZERO; n],
             saved_previous: vec![Vec3::ZERO; n],
@@ -854,8 +856,9 @@ impl DrivenGuide {
     /// Projection and relative velocity run at every physics substep. The
     /// surface callback receives zero-based index, total, old and proposed
     /// positions. It must preserve the root and reject unresolved motion.
-    /// Capsule projection can alter surface contact, so a separate complete
-    /// realized mesh proof remains mandatory after the guide solve.
+    /// The callback may run a second time after a capsule projection; it
+    /// must be idempotent when the candidate is already clear and must not
+    /// mutate external state. Full realized mesh proof remains mandatory.
     #[allow(clippy::too_many_arguments)]
     pub fn step_with_surfaces<F>(&mut self, previous_root: Vec3, root: Vec3, inertia: Vec3,
         capsules: &[Capsule], cfg: &Config, style: &StylePhysics, projection: &ProjectionConfig,
@@ -974,6 +977,18 @@ impl DrivenGuide {
                         return false;
                     }
                     out.max_correction = out.max_correction.max(p.max_correction).max(total).max(surface_delta);
+                    // A capsule projection can undo the earlier posed-surface
+                    // clearance. Recheck only when it actually moved a node.
+                    // If posed projection itself needs to change the candidate,
+                    // reject this substep rather than undoing capsule clearance.
+                    // Use preallocated recheck scratch; no hot allocation.
+                    if p.max_correction > 0. {
+                        self.surface_recheck.copy_from_slice(x);
+                        if !surfaces(i, count, old, x) || x != self.surface_recheck.as_slice() {
+                            projection_error = Some(DrivenError::Surface(i));
+                            return false;
+                        }
+                    }
                     true
                 }),
                 Some(|x: &[Vec3], history: &mut [Vec3], h| {
@@ -1232,7 +1247,7 @@ mod tests {
                 i == 0
             });
         assert_eq!(r, Err(DrivenError::Surface(1)));
-        assert_eq!(calls, 2);
+        assert_eq!(calls, 4);
         assert_eq!(g.positions(), rest);
         assert_eq!(g.guide.previous, rest);
         assert_eq!(g.guide.previous_dt, 0.);

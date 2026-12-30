@@ -42,6 +42,35 @@ impl Accum {
         self.after += after;
     }
 
+    // Called only for one representative of a qualified all-paired fan.
+    // Reuse the original area sums and reserved bits above the bounded count.
+    fn include_paired(&mut self, before: Vec3, after: Vec3, authored: Vec3) {
+        // Topology caps keep ordinary incident counts well below these bits.
+        const CHANGED:u32=1<<30;
+        const AMBIGUOUS:u32=1<<31;
+        if before != after { self.count |= CHANGED; }
+        let alignment = before.dot(authored);
+        // Compare squared lengths in f64 to avoid multiple f32 hypot
+        // operations and overflow of the product. Non-finite/underflowed
+        // individual squared lengths fail closed.
+        let scale2 = before.dot(before) as f64 * authored.dot(authored) as f64;
+        if !alignment.is_finite() || !scale2.is_finite() || scale2 <= 0.
+            || (alignment as f64).powi(2) <= 1e-12 * scale2 {
+            self.count |= AMBIGUOUS;
+            return;
+        }
+        let sign = if alignment < 0. { -1. } else { 1. };
+        self.before += before * sign;
+        self.after += after * sign;
+    }
+
+    fn verified_planes(self, i: usize, native: &[Vec3], solved: &[Vec3]) -> Result<(Vec3, Vec3), Error> {
+        if self.count & (1<<31) != 0 {
+            return if self.count & (1<<30) != 0 { Err(Error::Degenerate) } else { Ok((Vec3::ZERO, Vec3::ZERO)) };
+        }
+        Ok(self.planes(i, native, solved))
+    }
+
     // Exactly two opposite windings of the same indexed face describe
     // one unoriented plane. Their signed sum is zero (or roundoff). Use
     // the same canonical winding in both poses. Reversing BOTH normals
@@ -54,6 +83,96 @@ impl Accum {
         let area = |x: &[Vec3]| (x[a.min(b)] - x[i]).cross(x[a.max(b)] - x[i]);
         (area(native), area(solved))
     }
+}
+/// Cold topology qualification: exactly two copies of one indexed face with
+/// opposite cyclic parity comprise a pair. Unpaired, repeated-index, or
+/// multiplicity >2 faces retain the ordinary authored winding path.
+/// Tags: 0 = ordinary, 1 = representative, 2 = reverse copy.
+pub(crate) fn reverse_face_pairs(indices: &[[u32; 3]]) -> Box<[u8]> {
+    let mut rows: Vec<_> = indices.iter().enumerate().filter_map(|(i, &t)| {
+        let mut key = t;
+        key.sort_unstable();
+        if key[0] == key[1] || key[1] == key[2] { return None; }
+        let odd = ((t[0] > t[1]) as u8 + (t[0] > t[2]) as u8 + (t[1] > t[2]) as u8) % 2 != 0;
+        Some((key, i, odd))
+    }).collect();
+    rows.sort_unstable_by_key(|r| (r.0, r.1));
+    let mut tags = vec![0; indices.len()];
+    let mut a = 0;
+    while a < rows.len() {
+        let mut b = a + 1;
+        while b < rows.len() && rows[b].0 == rows[a].0 { b += 1; }
+        if b == a + 2 && rows[a].2 != rows[a + 1].2 {
+            tags[rows[a].1] = 1;
+            tags[rows[a + 1].1] = 2;
+        }
+        a = b;
+    }
+    tags.into_boxed_slice()
+}
+/// Cold per-face mask, only allocated for topologies that have a multi-face
+/// double-sided vertex. Bits 0..2 select qualifying corners; bit 3 selects
+/// the representative. All other corners retain the exact ordinary path.
+pub(crate) fn shading_masks(indices: &[[u32; 3]], vertices: usize) -> Box<[u8]> {
+    let tags = reverse_face_pairs(indices);
+    if tags.iter().all(|&tag| tag == 0) { return Box::new([]); }
+    let mut counts = vec![(0u32,0u32); vertices];
+    for (&tri, &tag) in indices.iter().zip(tags.iter()) {
+        for v in tri {
+            let c = &mut counts[v as usize];
+            c.0 += 1;
+            c.1 += (tag != 0) as u32;
+        }
+    }
+    let masks: Vec<_> = indices.iter().zip(tags.iter()).map(|(tri,&tag)| {
+        if tag == 0 { return 0; }
+        let mut bits = 0;
+        for (k,&v) in tri.iter().enumerate() {
+            let (all,paired) = counts[v as usize];
+            if all >= 4 && all == paired { bits |= 1 << k; }
+        }
+        if bits != 0 && tag == 1 { bits |= 8; }
+        bits
+    }).collect();
+    if masks.iter().all(|&m| m == 0) { Box::new([]) } else { masks.into_boxed_slice() }
+}
+#[inline]
+fn face_areas(tri: [u32;3], native: &[Vec3], solved: &[Vec3]) -> Result<(Vec3,Vec3),Error> {
+    let [a,b,c] = tri.map(|v| v as usize);
+    let old = (native[b] - native[a]).cross(native[c] - native[a]);
+    let new = (solved[b] - solved[a]).cross(solved[c] - solved[a]);
+    if old != new && (old.dot(new) <= 0. || !new.finite()) { return Err(Error::Degenerate); }
+    Ok((old,new))
+}
+fn accumulate_faces(indices: &[[u32;3]], masks: &[u8], native: &[Vec3], solved: &[Vec3],
+    normals: &[Vec3], sums: &mut [Accum]) -> Result<(),Error> {
+    sums.fill(Accum::default());
+    if masks.is_empty() {
+        // Common single-sided topology: original arithmetic and no mask lookup.
+        for &tri in indices {
+            let [a,b,c] = tri.map(|v| v as usize);
+            let old = (native[b] - native[a]).cross(native[c] - native[a]);
+            let new = (solved[b] - solved[a]).cross(solved[c] - solved[a]);
+            if old != new && (old.dot(new) <= 0. || !new.finite()) { return Err(Error::Degenerate); }
+            sums[a].include([tri[1],tri[2]],old,new);
+            sums[b].include([tri[2],tri[0]],old,new);
+            sums[c].include([tri[0],tri[1]],old,new);
+        }
+    } else {
+        if masks.len() != indices.len() { return Err(Error::Layout); }
+        for (&tri,&mask) in indices.iter().zip(masks) {
+            let (old,new)=face_areas(tri,native,solved)?;
+            for k in 0..3 {
+                let i=tri[k] as usize;
+                if mask & (1 << k) == 0 {
+                    sums[i].include([tri[(k+1)%3],tri[(k+2)%3]],old,new);
+                } else if mask & 8 != 0 {
+                    sums[i].include_paired(old,new,normals[i]);
+                }
+            }
+        }
+    }
+    Ok(())
 }
 pub struct Scratch {
     sums: Vec<Accum>,
@@ -123,18 +242,7 @@ impl Scratch {
         {
             return Err(Error::Layout);
         }
-        self.sums.fill(Accum::default());
-        for &tri in indices {
-            let [a, b, c] = tri.map(|v| v as usize);
-            let old = (native[b] - native[a]).cross(native[c] - native[a]);
-            let new = (out[b] - out[a]).cross(out[c] - out[a]);
-            if old != new && (old.dot(new) <= 0. || !new.finite()) {
-                return Err(Error::Degenerate);
-            }
-            self.sums[a].include([tri[1], tri[2]], old, new);
-            self.sums[b].include([tri[2], tri[0]], old, new);
-            self.sums[c].include([tri[0], tri[1]], old, new);
-        }
+        accumulate_faces(indices, instance.shading_pairs(), native, out, normals, &mut self.sums)?;
         for (i, row) in self.changes.iter_mut().enumerate() {
             let normal = normals[i];
             let tangent = tangents[i];
@@ -152,7 +260,7 @@ impl Scratch {
                 }
                 continue;
             }
-            let (before, after) = self.sums[i].planes(i, native, out);
+            let (before, after) = self.sums[i].verified_planes(i, native, out)?;
             if before == after {
                 continue;
             }
@@ -361,6 +469,46 @@ mod tests {
             unit(unrelated.planes(0, &native, &solved).0),
             Err(Error::Degenerate)
         ));
+    }
+    #[test]
+    fn doubled_quad_shared_vertices_transport_authored_basis() {
+        let native = [Vec3::ZERO, Vec3::new(1., 0., 0.), Vec3::new(0., 1., 0.), Vec3::new(1., 1., 0.)];
+        let solved = [native[0], native[1], Vec3::new(0., 1., 1.), Vec3::new(1., 1., 1.)];
+        let triangles = [[0u32,1,2],[2,1,0],[1,3,2],[2,3,1]];
+        let mut sums = [Accum::default(); 4];
+        assert_eq!(&*reverse_face_pairs(&triangles), &[1,2,1,2]);
+        let masks=shading_masks(&triangles,native.len());
+        assert_eq!(&*masks,&[14,3,13,5]);
+        accumulate_faces(&triangles,&masks,&native,&solved,&[Vec3::new(0.,0.,1.);4],&mut sums).unwrap();
+        let expected = unit(Vec3::new(0.,-1.,1.)).unwrap();
+        for (i,sum) in sums.into_iter().enumerate() {
+            let (a,b)=sum.verified_planes(i,&native,&solved).unwrap();
+            let (u,v)=(unit(a).unwrap(),unit(b).unwrap());
+            let authored = Vec3::new(0.,0.,1.);
+            let d=rotate(authored,u.cross(v),1.+u.dot(v)).unwrap();
+            assert!((authored+Vec3::new(d[0],d[1],d[2])-expected).length()<1e-6,"vertex {}",i);
+        }
+    }
+    #[test]
+    fn paired_shading_qualifies_exact_faces_only_and_rejects_ambiguous_basis() {
+        // Cyclic permutations retain winding, reversal flips it; duplicate
+        // multiplicity, same winding, and degenerate faces are not paired.
+        let tri = [[2,0,1],[1,0,2],[1,3,2],[2,1,3],[5,6,7],[7,6,5],[5,7,6],[8,8,9]];
+        assert_eq!(&*reverse_face_pairs(&tri), &[1,2,0,0,0,0,0,0]);
+        let old=Vec3::new(0.,0.,1.);
+        let new=Vec3::new(0.,-1.,1.);
+        // Direct qualified accumulation rejects a perpendicular native normal.
+        let mut a=Accum::default();
+        a.include_paired(old,new,Vec3::new(1.,0.,0.));
+        a.include_paired(old,new,Vec3::new(1.,0.,0.));
+        assert_eq!(a.verified_planes(0,&[],&[]),Err(Error::Degenerate));
+        // Mixed fan retains all original signed contributions at that vertex.
+        let mixed=[[0,1,2],[2,1,0],[1,3,2],[2,3,1],[1,4,5]];
+        let masks=shading_masks(&mixed,6);
+        assert_eq!(&*masks,&[12,1,12,1,0]); // only common vertex 2 remains all-paired
+        assert!(shading_masks(&[[0,1,2]],3).is_empty());
+        // Accum is unchanged at the original 40-byte footprint.
+        assert_eq!(std::mem::size_of::<Accum>(),40);
     }
     #[derive(Default)]
     struct Calls {

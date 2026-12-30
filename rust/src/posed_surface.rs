@@ -99,6 +99,18 @@ impl Bounds {
         }
         b
     }
+    // Linear swept segment bounds: extrema occur at one of four endpoints.
+    // Avoid constructing duplicate degenerate-triangle vertices on a clear path.
+    fn segment(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> Self {
+        Self {
+            min: D([a.x.min(b.x).min(c.x).min(d.x) as f64,
+                    a.y.min(b.y).min(c.y).min(d.y) as f64,
+                    a.z.min(b.z).min(c.z).min(d.z) as f64]),
+            max: D([a.x.max(b.x).max(c.x).max(d.x) as f64,
+                    a.y.max(b.y).max(c.y).max(d.y) as f64,
+                    a.z.max(b.z).max(c.z).max(d.z) as f64]),
+        }
+    }
     fn union(self, r: Self) -> Self {
         Self {
             min: D(std::array::from_fn(|i| self.min.0[i].min(r.min.0[i]))),
@@ -414,6 +426,30 @@ fn separated(a: Sweep, b: Sweep, gap: f64) -> bool {
         || q.iter().any(|&x| separates(x.sub(closest(x, p).0)))
 }
 
+// Cheap segment-only axis proposal for the clear broadphase-overlap case.
+// A successful axis proves exactly the same endpoint inequalities as
+// separated(); a failed proposal always falls back to the full verifier.
+fn segment_axis_clear(a: Sweep, b: Sweep, gap:f64) -> bool {
+    let p=a.at(0.5);let q=b.at(0.5);let e=p[1].sub(p[0]);
+    let stationary = a.a == a.b && b.a == b.b;
+    let proof = |n:D| {
+        let len=n.len2().sqrt();if len<1e-30{return false;}
+        let n=n.scale(1./len);
+        let ranges=|p:Face,q:Face|{
+            let x=p[0].dot(n);let y=p[1].dot(n);
+            let [r,s,t]=q.map(|v|v.dot(n));
+            (x.min(y),x.max(y),r.min(s).min(t),r.max(s).max(t))
+        };
+        let (al,ah,bl,bh)=ranges(a.a,b.a);
+        let above=al>bh+gap;let below=bl>ah+gap;
+        if stationary{return above||below;}
+        if !above&&!below{return false;}
+        let (cl,ch,dl,dh)=ranges(a.b,b.b);
+        (above&&cl>dh+gap)||(below&&dl>ch+gap)
+    };
+    proof(normal(q))||edges(q).into_iter().any(|edge|proof(e.cross(edge)))
+}
+
 // Earliest interval that could not be certified. Never accept exhaustion.
 fn encounter(
     a: Sweep,
@@ -604,7 +640,33 @@ pub fn project_surface_step(
     let (lo, hi) = step_interval(surfaces, substep_index, total_substeps, previous, candidate)?;
     let mut checks = budget(limits)?;
     let gap = limits.clearance as f64 + PAD;
-    for (&start, end) in previous.iter().zip(candidate).skip(1) {
+    // Fast path: the stronger whole-segment certificate subsumes the
+    // former point checks in a clear frame. Only run correction on contact.
+    let mut needs_projection = false;
+    'segments: for i in 1..candidate.len() {
+        let bounds = Bounds::segment(previous[i-1],previous[i],candidate[i-1],candidate[i]);
+        for surface in surfaces {
+            let r = surface.visit(bounds, gap, &mut checks, |face, c| {
+                let segment = Sweep {
+                    a: [previous[i-1].into(), previous[i].into(), previous[i].into()],
+                    b: [candidate[i-1].into(), candidate[i].into(), candidate[i].into()],
+                };
+                let face=face.part(lo,hi);
+                if segment_axis_clear(segment,face,gap) { c.tick()?; return Ok(()); }
+                if encounter(segment,face,gap,limits.max_time_depth,c)?.is_some() {
+                    return Err(Error::Unresolved);
+                }
+                Ok(())
+            });
+            match r {
+                Ok(()) => (),
+                Err(Error::Unresolved) => { needs_projection = true; break 'segments; },
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    if !needs_projection { return Ok(checks.used); }
+    for (&start, end) in previous.iter().zip(candidate.iter_mut()).skip(1) {
         for pass in 0..=8 {
             let point = Sweep::point(start, *end);
             let bounds = Bounds::from(point);
@@ -651,7 +713,90 @@ pub fn project_surface_step(
             *end = next;
         }
     }
-    Ok(checks.used)
+    // Point paths alone miss face crossings between two clear guide nodes.
+    // Each segment is a degenerate triangle, so the same conservative swept
+    // test covers the complete segment throughout the interval. Recheck all
+    // segments after any correction: its neighbor may have moved too.
+    for pass in 0..=8 {
+        let mut changed = false;
+        for i in 1..candidate.len() {
+            let seg = Sweep {
+                a: [previous[i-1].into(), previous[i].into(), previous[i].into()],
+                b: [candidate[i-1].into(), candidate[i].into(), candidate[i].into()],
+            };
+            let mut hit = None;
+            for surface in surfaces {
+                surface.visit(Bounds::from(seg), gap, &mut checks, |s, c| {
+                    let face = s.part(lo, hi);
+                    if let Some(t) = encounter(seg, face, gap, limits.max_time_depth, c)? {
+                        if hit.is_none_or(|(old, _)| t < old) { hit = Some((t, face)); }
+                    }
+                    Ok(())
+                })?;
+            }
+            let Some((t, face)) = hit else { continue };
+            if pass == 8 { return Err(Error::Unresolved); }
+            let [u, v] = segment_support(seg, face, t, gap, i == 1).ok_or(Error::Unresolved)?;
+            if !valid(u) || !valid(v) || (u == candidate[i-1] && v == candidate[i]) {
+                return Err(Error::Unresolved);
+            }
+            candidate[i-1] = u;
+            candidate[i] = v;
+            changed = true;
+        }
+        if !changed { return Ok(checks.used); }
+    }
+    Err(Error::Unresolved)
+}
+
+// Find a support axis separating the old segment from the old triangle.
+// Project the candidate into that same half-space at the current pose.
+// The support inequalities then hold throughout a linear interval. Axes
+// are proposals only; the full encounter test rechecks rounded positions.
+fn segment_support(seg: Sweep, face: Sweep, t: f64, gap: f64, pinned: bool) -> Option<[Vec3; 2]> {
+    let mut best: Option<(f64,[Vec3;2])> = None;
+    let mut consider = |axis: D| {
+        let l = axis.len2().sqrt();
+        if l <= 1e-30 { return; }
+        for sign in [-1., 1.] {
+            let n = axis.scale(sign/l);
+            let support = |f: Face| f.into_iter().map(|x| x.dot(n)).fold(f64::NEG_INFINITY,f64::max);
+            let old = support(face.a);
+            if seg.a[0].dot(n).min(seg.a[1].dot(n)) <= old + gap { continue; }
+            let cur = support(face.b);
+            let mut fixed = [seg.b[0].round(),seg.b[1].round()];
+            let mut cost = 0.;
+            let mut possible = true;
+            for j in 0..2 {
+                let p = seg.b[j];
+                let eps = (p.len2().sqrt()*f32::EPSILON as f64).max(4.*PAD);
+                let push = cur + gap + eps - p.dot(n);
+                if push > 0. {
+                    if pinned && j == 0 { possible = false; break; }
+                    fixed[j] = p.add(n.scale(push)).round();
+                    cost += push*push;
+                }
+            }
+            if possible && cost > 0. && best.is_none_or(|(c,_)| cost < c) {
+                best = Some((cost,fixed));
+            }
+        }
+    };
+    // Segment-triangle separating axes include face normal, edge cross
+    // products and vertex/edge closest vectors (degenerate faces included).
+    for time in [0.,t] {
+        let a = seg.at(time);
+        let f = face.at(time);
+        let e = a[1].sub(a[0]);
+        consider(normal(f));
+        for edge in edges(f) { consider(e.cross(edge)); }
+        for p in [a[0],a[1]] { consider(p.sub(closest(p,f).0)); }
+        for p in f {
+            let along = if e.len2() > 0. { p.sub(a[0]).dot(e)/e.len2() } else { 0. };
+            consider(a[0].add(e.scale(along.clamp(0.,1.))).sub(p));
+        }
+    }
+    best.map(|(_,x)|x)
 }
 
 /// Stabilize the solver's private Verlet history at projected contact.
@@ -795,11 +940,14 @@ mod tests {
         assert_eq!(g.positions(), rest);
         run(&mut g, &[hand(-0.006, 0.003)], limits).unwrap();
         assert_eq!(g.positions()[0], z);
-        assert!(
-            (g.positions()[2].x - 0.006).abs() < 1e-5,
-            "{:?}",
-            g.positions()
-        );
+        // The old point-only result x=0.006 left the neighboring segment
+        // inside the clearance shell near the face edge. Check the physical
+        // invariant, not that now-unsafe point-only golden coordinate.
+        assert!(g.positions()[2].x >= 0.006 && g.positions()[2].x < 0.007,
+            "{:?}", g.positions());
+        let mut still = g.positions().to_vec();
+        project_surface_step(&[hand(0.003,0.003)], limits, 0, 1, g.positions(), &mut still).unwrap();
+        assert_eq!(still,g.positions());
         assert!(g.rollback());
         assert_eq!(g.positions(), rest);
     }
@@ -1009,4 +1157,87 @@ mod tests {
         assert!(s.captured_motion().is_none());
         assert_eq!(test(&s), Err(Error::Evidence));
     }
+}
+#[cfg(test)]
+mod parent_review_regression {
+ use super::*;
+ use std::{alloc::{GlobalAlloc, Layout, System}, cell::Cell};
+ thread_local! { static ALLOCS: Cell<Option<usize>> = const { Cell::new(None) }; }
+ struct Counting;
+ #[global_allocator] static COUNTER: Counting = Counting;
+ unsafe impl GlobalAlloc for Counting {
+   unsafe fn alloc(&self,l:Layout)->*mut u8 { ALLOCS.with(|c| if let Some(n)=c.get(){c.set(Some(n+1));}); unsafe{System.alloc(l)} }
+   unsafe fn dealloc(&self,p:*mut u8,l:Layout) { unsafe{System.dealloc(p,l)} }
+   unsafe fn realloc(&self,p:*mut u8,l:Layout,n:usize)->*mut u8 { ALLOCS.with(|c| if let Some(n)=c.get(){c.set(Some(n+1));});unsafe{System.realloc(p,l,n)} }
+ }
+ #[test]
+ fn segment_axis_fast_proposal_matches_full_separation_and_exact_bounds(){
+  let mut state=17u64;
+  let mut point=||{let mut comp=||{state=state.wrapping_mul(6364136223846793005).wrapping_add(1);((state>>32) as i32)as f32/2147483648.}; Vec3::new(comp(),comp(),comp())};
+  let mut accepts=0;
+  for i in 0..10000 {
+    let [a,b,c,d]=[point(),point(),point(),point()];
+    let (c,d)=if i%2==0{(a,b)}else{(c,d)};
+    let seg=Sweep{a:[a.into(),b.into(),b.into()],b:[c.into(),d.into(),d.into()]};
+    let x=[point().into(),point().into(),point().into()];let y=if i%2==0{x}else{[point().into(),point().into(),point().into()]};
+    let face=Sweep{a:x,b:y};
+    let exact=Bounds::from(seg);let fast=Bounds::segment(a,b,c,d);
+    assert_eq!(exact.min,fast.min);assert_eq!(exact.max,fast.max);
+    let gap=[PAD,0.003+PAD,0.1+PAD][i%3];
+    if segment_axis_clear(seg,face,gap){assert!(separated(seg,face,gap));accepts+=1;}
+  }
+  assert!(accepts>100);
+ }
+ #[test]
+ fn capsule_push_into_posed_garment_is_rolled_back(){
+  use crate::{solver::{DrivenGuide,Config,StylePhysics,SolverStyle,DrivenError},capsule::{Capsule,ProjectionConfig}};
+  let v=Vec3::new;
+  let f=[v(0.005,-0.05,-0.24),v(0.005,0.05,-0.24),v(0.005,0.,-0.16)];
+  let mut s=SurfaceBvh::build(&[[0,1,2]],&f,1).unwrap();s.refit(&f,&f,1,7,8).unwrap();
+  let rest=vec![Vec3::ZERO,v(0.,0.,-0.1),v(0.,0.,-0.2)];
+  let mut g=DrivenGuide::new(rest.clone(),1).unwrap();
+  let cap=Capsule{previous_a:v(-0.032,0.,-0.2),previous_b:v(-0.032,0.,-0.2),current_a:v(-0.022,0.,-0.2),current_b:v(-0.022,0.,-0.2),radius:0.03};
+  let cfg=Config{gravity:0.,dt:1./60.,..Default::default()};
+  let p=ProjectionConfig{margin:0.,..Default::default()};let style=StylePhysics::for_kind(SolverStyle::LongDrape);
+  let surfaces=[s]; ALLOCS.with(|c|c.set(Some(0)));
+  let result=g.step_with_contacts(Vec3::ZERO,Vec3::ZERO,Vec3::ZERO,&[cap],&cfg,&style,&p,
+      |i,n,old,x|project_surface_step(&surfaces,MeshContactLimits::default(),i,n,old,x).is_ok(),
+      |i,n,x,h,dt,c|stabilize_surface_step(&surfaces,c,i,n,x,h,dt).is_ok());
+  let allocations=ALLOCS.with(|c|c.replace(None).unwrap());
+  assert_eq!(allocations,0);assert!(matches!(result,Err(DrivenError::Surface(_))),"{result:?}");
+  assert_eq!(g.positions(),rest);assert_eq!(g.history().0,rest);
+ }
+ #[test]
+ fn segment_projection_clears_interior_crossing() {
+  let v=Vec3::new;
+  let f=[v(0.,-0.05,-0.24),v(0.,0.05,-0.24),v(0.,0.,-0.16)];
+  let mut s=SurfaceBvh::build(&[[0,1,2]],&f,1).unwrap();
+  s.refit(&f,&f,1,7,8).unwrap();
+  let prev=[v(-0.1,0.,-0.2),v(0.1,0.,-0.4)];
+  let next=[prev[0],v(0.1,0.,-0.2)];
+  let mut projected=next;
+  let limits=MeshContactLimits{clearance:0.003,..Default::default()};
+  let mut before_budget=Budget{used:0,limit:100000};
+  let original=Sweep{a:[prev[0].into(),prev[1].into(),prev[1].into()],b:[next[0].into(),next[1].into(),next[1].into()]};
+  let face=Sweep{a:f.map(D::from),b:f.map(D::from)};
+  assert!(encounter(original,face,0.003+PAD,limits.max_time_depth,&mut before_budget).unwrap().is_some());
+  let surfaces=[s];
+  ALLOCS.with(|c|c.set(Some(0)));
+  let result=project_surface_step(&surfaces,limits,0,1,&prev,&mut projected);
+  let allocations=ALLOCS.with(|c|c.replace(None).unwrap());
+  assert_eq!(allocations,0);assert!(result.is_ok());
+  assert_eq!(projected[0],next[0]);
+  assert_ne!(projected[1],next[1]);
+  // Independently recheck complete swept segment with degenerate-triangle certificate.
+  let mut b=Budget{used:0,limit:100000};
+  let guide=Sweep{a:[prev[0].into(),prev[1].into(),prev[1].into()],b:[projected[0].into(),projected[1].into(),projected[1].into()]};
+  let face=Sweep{a:f.map(D::from),b:f.map(D::from)};
+  assert!(encounter(guide,face,0.003+PAD,limits.max_time_depth,&mut b).unwrap().is_none());
+  let mut denied=next;
+  assert_eq!(project_surface_step(&surfaces,MeshContactLimits{max_checks:1,..limits},0,1,&prev,&mut denied),Err(Error::Budget));
+  assert_eq!(denied[0],prev[0]);
+  let mut root_crossing=[v(0.,0.,-0.2),next[1]];
+  assert_eq!(project_surface_step(&surfaces,limits,0,1,&prev,&mut root_crossing),Err(Error::Unresolved));
+  assert_eq!(root_crossing[0],v(0.,0.,-0.2));
+ }
 }
