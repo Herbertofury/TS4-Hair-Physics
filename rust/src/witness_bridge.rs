@@ -1198,10 +1198,101 @@ mod tests {
                 for p in o.passes {
                     assert_eq!(thp_render_witness_pass_v1(handle, &stamp, p), 1);
                 }
+                // Frame 5: two different actor identities with identical hair,
+                // topology, pose and shared resource handles. Even distinct
+                // command reservations cannot establish geometric ownership.
                 let later = Clock { frame: 5, ..sample };
-                assert!(prepare(Scene { sample: later, ..s }).is_null());
+                let first_stamp = Stamp { frame: 5, ..stamp };
+                let second_stamp = Stamp {
+                    owner_stamp: 56,
+                    sim: 2,
+                    actor: 12,
+                    actor_generation: 9,
+                    ..first_stamp
+                };
+                let second_client = Client { sim: 2, actor: 12, ..client };
+                let second_passes = [o.passes[0], o.passes[1]].map(|p| Pass {
+                    ordinal: p.ordinal + 10,
+                    command_list: p.command_list + 10,
+                    execution: p.execution + 10,
+                    ..p
+                });
+                let actors = [
+                    Actor { sample: later, stamp: first_stamp, ..actor },
+                    Actor {
+                        sample: later,
+                        stamp: second_stamp,
+                        commands: span(&second_passes),
+                        ..actor
+                    },
+                ];
+                let clients = [client, second_client];
+                let all_draws = [
+                    Draw { sample: later, ..a },
+                    Draw { sample: later, pass: second_passes[0], ..a },
+                    Draw { sample: later, ..shadow },
+                    Draw { sample: later, pass: second_passes[1], ..shadow },
+                ];
+                let both = Scene {
+                    sample: later,
+                    client_sample: later,
+                    expected_clients: 2,
+                    expected_actors: 2,
+                    expected_draws: 4,
+                    clients: span(&clients),
+                    actors: span(&actors),
+                    draws: span(&all_draws),
+                    ..s
+                };
+                assert!(prepare(both).is_null());
+                assert!(prepare(Scene { selected_owner: 56, ..both }).is_null());
                 assert_eq!(thp_render_witness_check_v1(handle, &stamp), 0);
+                assert_eq!(thp_render_witness_pass_v1(handle, &stamp, &o.passes[0]), 0);
+                // Preserve the direct malformed-clock check independently of
+                // the complete, ambiguous two-owner census above.
+                assert!(prepare(Scene { sample: later, ..s }).is_null());
                 assert!(prepare(s).is_null());
+
+                // Frame 6: A retired; B may reuse the same command-list
+                // addresses and assets, but its execution and owner generation
+                // remain distinct. These are synthetic producer records only.
+                let next = Clock { frame: 6, tick: 6, ..later };
+                let next_stamp = Stamp { frame: 6, tick: 6, ..second_stamp };
+                let next_passes = [o.passes[0], o.passes[1]].map(|p| Pass {
+                    execution: p.execution + 20,
+                    ..p
+                });
+                let replacement = Actor {
+                    sample: next,
+                    stamp: next_stamp,
+                    commands: span(&next_passes),
+                    ..actor
+                };
+                let replacement_draws = [
+                    Draw { sample: next, pass: next_passes[0], ..a },
+                    Draw { sample: next, pass: next_passes[1], ..shadow },
+                ];
+                let current = Scene {
+                    sample: next,
+                    client_sample: next,
+                    selected_owner: 56,
+                    clients: one(&second_client),
+                    actors: one(&replacement),
+                    draws: span(&replacement_draws),
+                    ..s
+                };
+                let next_handle = prepare(current);
+                assert!(!next_handle.is_null());
+                assert_ne!(handle, next_handle);
+                assert_eq!(thp_render_witness_check_v1(next_handle, &next_stamp), 1);
+                assert_eq!(thp_render_witness_check_v1(next_handle, &stamp), 0);
+                assert_eq!(thp_render_witness_pass_v1(next_handle, &next_stamp, &o.passes[0]), 0);
+                assert_eq!(thp_render_witness_pass_v1(next_handle, &next_stamp, &next_passes[0]), 1);
+                assert!(prepare(both).is_null());
+                assert!(prepare(current).is_null());
+                thp_render_witness_drop_v1(next_handle);
+                assert_eq!(thp_render_witness_check_v1(next_handle, &next_stamp), 0);
+                assert!(prepare(current).is_null());
             }
         })
     }
